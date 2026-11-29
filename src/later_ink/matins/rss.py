@@ -9,6 +9,7 @@ from the link, which is the only field that is both stable and present.
 
 import asyncio
 import hashlib
+import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -30,11 +31,16 @@ from ..connectors.base import (
     UpstreamError,
 )
 from ..fetch import fetch_bytes
-from . import config, extract
+from . import config, extract, unpaywall
 from .db import Feed, MatinsStore
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 MEDIA = "{http://search.yahoo.com/mrss/}"
+
+# A DOI as it appears in feed metadata and in doi.org links. Anchored on the
+# prefix rather than the surrounding text so "doi:10.1038/x" and
+# "https://doi.org/10.1038/x" both land on the same identifier.
+DOI_RE = re.compile(r"10\.\d{4,9}/[-._;()/:a-z0-9]+", re.IGNORECASE)
 
 # Feed documents are attacker-influenced (a publisher, or anyone who can get a
 # URL into a user's feed list). Entity expansion, DTD loading and network
@@ -65,6 +71,8 @@ class FeedItem:
     content_html: str | None
     published: datetime | None
     image_url: str | None
+    # Scholarly feeds carry one; news feeds do not. See unpaywall.DOI_RE.
+    doi: str | None = None
 
 
 @dataclass(frozen=True)
@@ -181,6 +189,7 @@ def _parse_rss(root, feed_url: str, feed_id: str) -> tuple[str, list[FeedItem]]:
                 content_html=content,
                 published=published,
                 image_url=_rss_image(item),
+                doi=_doi(item, link),
             )
         )
     return title, items
@@ -220,6 +229,21 @@ def _item_id(feed_id: str, link: str) -> str:
     link (an aggregator and the original) from colliding in the dedupe table."""
     digest = hashlib.sha1(link.encode()).hexdigest()[:16]
     return f"{feed_id}-{digest}" if feed_id else digest
+
+
+def _doi(item, link: str) -> str | None:
+    """The paper's DOI, from whichever field the feed puts it in.
+
+    `prism:doi` is the explicit one (Nature), `dc:identifier` usually spells it
+    "doi:10.1038/...", and some feeds only ever say it in the link. Normalised
+    to a bare DOI so the same paper cached under one key however it arrived.
+    """
+    for value in (_text(_find(item, "doi")), _text(_find(item, "identifier"))):
+        found = DOI_RE.search(value or "")
+        if found:
+            return found.group(0).lower()
+    found = DOI_RE.search(link or "")
+    return found.group(0).lower() if found else None
 
 
 def _guid_link(item) -> str:
@@ -327,6 +351,7 @@ def make_article(feed: Feed, item: FeedItem) -> Article:
         image_url=item.image_url,
         content_date=item.published,
         published=item.published,
+        doi=item.doi,
     )
 
 
@@ -454,6 +479,11 @@ class RssConnector(Connector):
         if item.content_html and not more and extract.word_count(item.content_html) >= 150:
             return article, item.content_html
 
+        # Everything below this line means the text stayed behind the publisher:
+        # a teaser, or nothing at all. That is the one case where pointing at a
+        # free copy elsewhere is worth a request.
+        article = await self._with_open_copy(feed, article)
+
         target = more or item.link
         page = await self._fetch_page(target, cookie=feed.auth_cookie if target == item.link else None)
         # A wall (paywall interstitial, consent shell, JS challenge) is not an
@@ -471,6 +501,23 @@ class RssConnector(Connector):
         raise ArticleUnavailable(
             "Could not extract that article; open it at the source", 422
         )
+
+    async def _with_open_copy(self, feed: Feed, article: Article) -> Article:
+        """Attach a link to a free copy of the paper, if the feed opted in.
+
+        Off unless the feed asked for it and the instance carries a contact
+        address, because every lookup tells unpaywall.org which DOI was read
+        and by whom. The link is the whole feature: the copy is never fetched,
+        and most of them are PDFs this app could not turn into a page anyway.
+        """
+        if not feed.unpaywall or not article.doi:
+            return article
+        copy = await unpaywall.lookup(self._store, article.doi)
+        if copy is None or copy.url is None:
+            return article
+        article.oa_url = copy.url
+        article.oa_is_pdf = copy.is_pdf
+        return article
 
     async def refresh(self, *, force: bool = False) -> None:
         """Load every subscription concurrently; failures land in the store.

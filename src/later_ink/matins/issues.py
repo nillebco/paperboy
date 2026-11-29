@@ -170,6 +170,11 @@ class IssueService:
                         delivery.timezone if delivery else config.get_default_timezone(),
                     ),
                     show_dates=delivery.show_dates if delivery else True,
+                    # From the article get_article_html returned, not the one the
+                    # planner held: the open-access lookup happens while fetching,
+                    # on the copy that carries its answer.
+                    oa_url=getattr(_article, "oa_url", None),
+                    oa_is_pdf=getattr(_article, "oa_is_pdf", False),
                 )
             )
             printed.append(candidate)

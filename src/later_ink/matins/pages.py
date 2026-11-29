@@ -693,6 +693,9 @@ def feed_page(
     max_per_feed: int,
     languages: tuple[tuple[str, str], ...] = (),
     listening: bool = False,
+    # Whether the instance carries a contact address. Without one the toggle is
+    # shown disabled: a checkbox that cannot work is worse than a reason.
+    unpaywall_email: str | None = None,
     notice: str | None = None,
     error: str | None = None,
 ) -> str:
@@ -743,6 +746,18 @@ def feed_page(
         if feed["paused"]
         else "Pause to keep it in the reader but out of issues."
     )
+    if unpaywall_email:
+        unpaywall_form = _button(
+            f"{action}/unpaywall",
+            csrf,
+            "Stop looking" if feed["unpaywall"] else "Look for free copies",
+            fields={"enabled": "0" if feed["unpaywall"] else "1"},
+        )
+    else:
+        unpaywall_form = (
+            '<p class="meta">Off: no contact address is set on this server '
+            "(<code>UNPAYWALL_EMAIL</code>).</p>"
+        )
     body = f"""
 <p class="meta"><a href="{base}/feeds">&larr; All feeds</a></p>
 <div class="page-head">
@@ -793,6 +808,20 @@ at most {max_per_feed} per feed.</p>
   <div class="actions">
     {_button(f"{action}/auth", csrf, "Remove", style="tiny", fields={"cookie": "-"}) if feed["auth_cookie_set"] else ""}
   </div>
+</div>
+</details>
+
+<details id="openaccess"{" open" if feed["unpaywall"] else ""}>
+<summary><h2 style="display:inline">Open access</h2></summary>
+<div class="card">
+  <p class="hint">For scholarly publishers: when an article is behind a paywall, ask
+  <a href="https://unpaywall.org">Unpaywall</a> whether a free copy of the paper exists
+  elsewhere, and print the link with the article. Only links are added — the copy is
+  never downloaded, and most are PDFs your reader may prefer to open itself.</p>
+  <p class="hint">Each lookup sends that paper's DOI to unpaywall.org, which is why this is
+  off unless you turn it on, and why an answer is remembered rather than re-asked every
+  morning.</p>
+  {unpaywall_form}
 </div>
 </details>
 """

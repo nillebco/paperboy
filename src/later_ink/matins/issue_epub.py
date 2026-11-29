@@ -56,6 +56,11 @@ class IssueItem:
     # Shown instead of the issue date; empty when the source gives no date.
     published: str = ""
     show_dates: bool = False
+    # A free copy of the paper somewhere other than the paywall, when the feed
+    # asked for the lookup. A link, never content: most are PDFs this app cannot
+    # turn into a page, and the reader may well want the file itself.
+    oa_url: str | None = None
+    oa_is_pdf: bool = False
 
 
 @dataclass
@@ -215,9 +220,16 @@ def _source_line(item: IssueItem) -> str:
     if not item.source_url:
         return ""
     author = f"{escape(item.author)} · " if item.author else ""
+    # The open-access link sits beside the source rather than under it: it is the
+    # answer to "this is behind a paywall", so it has to be seen before the
+    # reader decides to give up on the paper.
+    other = ""
+    if item.oa_url:
+        label = "Open-access PDF" if item.oa_is_pdf else "Open-access copy"
+        other = f' · <a href="{escape(item.oa_url)}">{label}</a>'
     return (
         f'<p class="matins-source">{author}<a href="{escape(item.source_url)}">'
-        f"Read at the source</a></p>"
+        f"Read at the source</a>{other}</p>"
     )
 
 

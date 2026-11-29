@@ -42,6 +42,9 @@ class Feed:
     auth_cookie: str | None = None
     # Reader voice for this feed's articles; None = the catalogue's voice.
     voice: str | None = None
+    # Ask Unpaywall for a free copy of each paper this feed carries. Off by
+    # default: the lookup discloses the DOI to a third party.
+    unpaywall: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,15 @@ class SkippedArticle:
     title: str
     section: str
     url: str | None
+
+
+@dataclass(frozen=True)
+class OaRow:
+    """A remembered open-access answer. Empty landing and pdf = "nothing open"."""
+
+    checked_at: float
+    landing: str | None = None
+    pdf: str | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +229,7 @@ class MatinsStore:
             _ensure_column(conn, "feeds", "last_item_at", "REAL")
             _ensure_column(conn, "feeds", "auth_cookie", "TEXT")
             _ensure_column(conn, "feeds", "voice", "TEXT")
+            _ensure_column(conn, "feeds", "unpaywall", "INTEGER NOT NULL DEFAULT 0")
             # The queue a user fills with the share sheet or POST /{secret}/save.
             # consumed_by records which issue took the item, so a link is never
             # printed twice even across restarts.
@@ -451,6 +464,20 @@ class MatinsStore:
                 )
                 """
             )
+            # One row per DOI ever asked about, so a paper is disclosed to the
+            # open-access index once rather than on every read. Kept apart from
+            # the feeds on purpose: two catalogues reading the same journal ask
+            # the same question, and the answer does not belong to either.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS doi_oa (
+                    doi TEXT PRIMARY KEY,
+                    checked_at REAL NOT NULL,
+                    landing TEXT,
+                    pdf TEXT
+                )
+                """
+            )
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -520,6 +547,14 @@ class MatinsStore:
             )
         return cur.rowcount > 0
 
+    def set_feed_unpaywall(self, secret: str, fid: str, enabled: bool) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE feeds SET unpaywall = ? WHERE secret = ? AND id = ?",
+                (int(enabled), secret, fid),
+            )
+        return cur.rowcount > 0
+
     def record_feed_fetch(
         self,
         secret: str,
@@ -558,6 +593,35 @@ class MatinsStore:
     # How long an item that left its feed is remembered: one that comes back
     # (a story back on a front page) within that time is not new again.
     SEEN_KEEP = 14 * 86400
+
+    def get_oa(self, doi: str) -> OaRow | None:
+        """The last answer for this DOI, or None when it was never asked.
+
+        A row with no landing and no pdf is a remembered "nothing open", which
+        is an answer too: without it every closed paper would be re-asked every
+        morning."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT checked_at, landing, pdf FROM doi_oa WHERE doi = ?", (doi,)
+            ).fetchone()
+        if row is None:
+            return None
+        return OaRow(checked_at=row["checked_at"], landing=row["landing"], pdf=row["pdf"])
+
+    def put_oa(self, doi: str, copy) -> None:
+        """Record the answer, including a negative one (copy is None)."""
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO doi_oa (doi, checked_at, landing, pdf) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(doi) DO UPDATE SET checked_at = excluded.checked_at,"
+                " landing = excluded.landing, pdf = excluded.pdf",
+                (
+                    doi,
+                    time.time(),
+                    copy.landing if copy is not None else None,
+                    copy.pdf if copy is not None else None,
+                ),
+            )
 
     def first_seen(self, fid: str, item_ids: list[str], now: float | None = None) -> dict[str, float]:
         """When each item was first seen in this feed, recording the new ones.
@@ -1677,6 +1741,7 @@ def _feed(row: sqlite3.Row, fernet: Fernet) -> Feed:
         last_item_at=row["last_item_at"],
         auth_cookie=cookie,
         voice=row["voice"],
+        unpaywall=bool(row["unpaywall"]),
     )
 
 

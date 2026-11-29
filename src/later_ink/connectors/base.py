@@ -56,6 +56,14 @@ class Article:
     # When the publisher says it appeared, naive UTC. None when it does not say;
     # nothing may stand in for it, or a reader sees a date that was never published.
     published: datetime | None = None
+    # The paper's DOI, when the source carries one. Only scholarly feeds do, and
+    # it is what an open-access lookup needs; without it there is nothing to ask.
+    doi: str | None = None
+    # Where a free copy of the paper lives, resolved lazily for the feeds that
+    # opted in. Rendered as a link, never fetched into the article.
+    oa_url: str | None = None
+    # True when that link is a PDF rather than a page, so the label can say so.
+    oa_is_pdf: bool = False
 
 
 # Bound the client-side search scan for connectors without a native full-text

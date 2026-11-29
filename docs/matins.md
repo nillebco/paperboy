@@ -108,10 +108,15 @@ budget still uses those estimates, so an issue can run past `max_words`.
 SQLite, same file as the users table (WAL), disjoint tables:
 
 - `feeds (id, secret, url, title, added_at, paused, last_fetched_at, last_error,
-  item_count, last_item_at, auth_cookie)` — unique per `(secret, url)`.
+  item_count, last_item_at, auth_cookie, unpaywall)` — unique per `(secret, url)`.
   `auth_cookie` is an optional subscriber session cookie, Fernet-encrypted with
   the app key, used only when fetching that feed's article pages (never for the
-  RSS fetch, and dropped after a redirect to another site).
+  RSS fetch, and dropped after a redirect to another site). `unpaywall` opts that
+  one feed into the open-access lookup.
+- `doi_oa (doi, checked_at, landing, pdf)` — one row per DOI ever asked about,
+  including the negative answers (`landing` and `pdf` NULL). Not keyed by feed or
+  user: the answer is about the paper, and asking twice is the thing this table
+  exists to prevent.
 - `saved (id, secret, url, title, added_at, consumed_by)` — the queue; re-saving
   a consumed link re-queues it.
 - `issues (id, secret, title, created_at, local_day, path, article_count,
@@ -219,6 +224,26 @@ This is a session, not a licence: when the publisher logs the browser out, the
 cookie expires and the reader falls back to the feed's lede until a new one is
 pasted. Some publishers also challenge non-browser clients independently of the
 subscription (Le Monde's JS wall); a cookie cannot defeat that.
+
+### Open access, from Unpaywall
+
+A scholarly feed's detail page has an **Open access** toggle. With it on, an
+article that stayed behind the paywall gets a second link beside "Read at the
+source": a free copy of the paper elsewhere, if [Unpaywall](https://unpaywall.org)
+knows of one.
+
+Three limits are deliberate, and each one is why the feature is small:
+
+- **It prints a link and never fetches the copy.** Most of what Unpaywall finds
+  is a PDF, and an issue is EPUB built from HTML. A link is something an e-reader
+  can act on; a downloaded PDF is something this app would have to learn to read.
+- **Publisher locations are ignored.** For a hybrid journal Unpaywall reports the
+  article page as open, and that is the page already fetched. Only a copy at a
+  different host counts: PMC, a repository, arXiv.
+- **It is off until an operator sets `UNPAYWALL_EMAIL`,** and then off until a
+  feed opts in. Every lookup discloses a DOI to a third party, so the answer is
+  cached in `doi_oa` and each paper is asked about once — a negative for 30 days,
+  since embargoes lift; a positive for good.
 
 ### Pages that are only a link to the article
 

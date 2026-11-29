@@ -3078,3 +3078,252 @@ def test_a_story_reaching_the_front_page_is_dated_when_it_arrived(tmp_path, monk
     assert items()["fresh"] == just
 
 
+# --------------------------------------------------------------- open access
+
+# A scholarly item thin enough that Matins has to leave the feed for the text,
+# which is the only case where an open copy is worth pointing at.
+SCHOLARLY_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
+     xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+  <channel>
+    <title>Journal</title>
+    <item>
+      <title>A paper</title>
+      <link>https://example.com/paper</link>
+      <pubDate>Fri, 30 Oct 2026 06:00:00 GMT</pubDate>
+      <description>Abstract only.</description>
+      <prism:doi>10.9999/xyz.1</prism:doi>
+    </item>
+  </channel>
+</rss>
+"""
+
+DOI_FORMS_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Forms</title>
+    <item>
+      <title>Explicit</title><link>https://example.com/a</link>
+      <dc:identifier>doi:10.1234/ABC.7</dc:identifier>
+    </item>
+    <item>
+      <title>Only in the link</title>
+      <link>https://doi.org/10.5678/def-9</link>
+    </item>
+    <item><title>No DOI at all</title><link>https://example.com/plain</link></item>
+  </channel>
+</rss>
+"""
+
+
+def test_parse_finds_a_doi_in_metadata_and_in_the_link():
+    parsed = parse_feed(SCHOLARLY_XML, "https://example.com/feed", "j1")
+    [paper] = parsed.items
+    assert paper.doi == "10.9999/xyz.1"
+
+    forms = parse_feed(DOI_FORMS_XML, "https://example.com/feed", "j2")
+    by_title = {item.title: item.doi for item in forms.items}
+    # "doi:" prefix stripped and lowercased, so one paper caches under one key.
+    assert by_title["Explicit"] == "10.1234/abc.7"
+    assert by_title["Only in the link"] == "10.5678/def-9"
+    assert by_title["No DOI at all"] is None
+
+
+def test_an_open_copy_ignores_the_publisher_page():
+    """A hybrid journal's "open" location is the article page we already have.
+
+    Linking there says "there is a free copy" and hands back the paywall, so
+    only a copy somewhere else counts.
+    """
+    from later_ink.matins.unpaywall import best_copy
+
+    publisher_only = {
+        "is_oa": True,
+        "best_oa_location": {
+            "host_type": "publisher",
+            "url_for_landing_page": "https://doi.org/10.9999/xyz.1",
+            "url_for_pdf": None,
+        },
+        "oa_locations": [
+            {
+                "host_type": "publisher",
+                "url_for_landing_page": "https://doi.org/10.9999/xyz.1",
+                "url_for_pdf": None,
+            }
+        ],
+    }
+    assert best_copy(publisher_only) is None
+
+
+def test_an_open_copy_prefers_a_page_over_a_pdf():
+    from later_ink.matins.unpaywall import best_copy
+
+    both = {
+        "oa_locations": [
+            {
+                "host_type": "repository",
+                "url_for_landing_page": None,
+                "url_for_pdf": "https://repo.example/paper.pdf",
+            },
+            {
+                "host_type": "repository",
+                "url_for_landing_page": "https://pmc.example/articles/PMC1/",
+                "url_for_pdf": "https://pmc.example/PMC1.pdf",
+            },
+        ]
+    }
+    copy = best_copy(both)
+    assert copy.url == "https://pmc.example/articles/PMC1/"
+    assert copy.is_pdf is False
+
+    pdf_only = {"oa_locations": [{"host_type": "repository", "url_for_pdf": "https://r.example/p.pdf"}]}
+    copy = best_copy(pdf_only)
+    assert copy.url == "https://r.example/p.pdf"
+    assert copy.is_pdf is True
+
+
+def test_a_lookup_without_a_contact_address_asks_nobody(tmp_path, monkeypatch):
+    from later_ink.matins import unpaywall
+
+    store = _store(tmp_path)
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+
+    async def forbidden(*_args, **_kwargs):
+        raise AssertionError("no DOI may leave the box without a contact address")
+
+    monkeypatch.setattr(unpaywall, "fetch_bytes", forbidden)
+    assert asyncio.run(unpaywall.lookup(store, "10.9999/xyz.1")) is None
+
+
+def test_a_closed_paper_is_asked_about_once(tmp_path, monkeypatch):
+    from later_ink.matins import unpaywall
+
+    store = _store(tmp_path)
+    monkeypatch.setenv("UNPAYWALL_EMAIL", "ops@example.org")
+    calls: list[str] = []
+
+    async def closed(_client, url, **_kwargs):
+        calls.append(url)
+        return b'{"is_oa": false, "oa_locations": []}', "application/json"
+
+    monkeypatch.setattr(unpaywall, "fetch_bytes", closed)
+
+    assert asyncio.run(unpaywall.lookup(store, "10.9999/xyz.1")) is None
+    assert asyncio.run(unpaywall.lookup(store, "10.9999/xyz.1")) is None
+    # Remembering "nothing open" is the privacy story, not an optimisation:
+    # without it every closed paper would be disclosed again every morning.
+    assert len(calls) == 1
+
+
+def test_a_known_copy_survives_an_api_failure(tmp_path, monkeypatch):
+    from later_ink.matins import unpaywall
+
+    store = _store(tmp_path)
+    monkeypatch.setenv("UNPAYWALL_EMAIL", "ops@example.org")
+    store.put_oa("10.9999/xyz.1", unpaywall.OaCopy(landing="https://repo.example/paper"))
+
+    async def down(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(unpaywall, "fetch_bytes", down)
+    # Not stale yet, so the cache answers and the network is not consulted at all.
+    copy = asyncio.run(unpaywall.lookup(store, "10.9999/xyz.1"))
+    assert copy is not None and copy.url == "https://repo.example/paper"
+
+
+def _thin_feed_article(tmp_path, monkeypatch, *, opted_in: bool):
+    """The one article of SCHOLARLY_XML, through the connector, with a cached copy."""
+    from later_ink.matins import rss as rss_module
+    from later_ink.matins import unpaywall
+
+    store = _store(tmp_path)
+    feed = store.add_feed("cat", "https://example.com/feed")
+    store.set_feed_unpaywall("cat", feed.id, opted_in)
+    store.put_oa("10.9999/xyz.1", unpaywall.OaCopy(landing="https://repo.example/paper"))
+    monkeypatch.setenv("UNPAYWALL_EMAIL", "ops@example.org")
+    clear_cache()
+
+    async def fake_fetch(url, *, timeout, max_bytes):
+        return SCHOLARLY_XML
+
+    async def no_page(_self, _url, *, cookie=None):
+        return None
+
+    monkeypatch.setattr(rss_module, "fetch_feed", fake_fetch)
+    monkeypatch.setattr(rss_module.RssConnector, "_fetch_page", no_page)
+    parsed = asyncio.run(rss_module.RssConnector(store, "cat")._load(feed))
+    [item] = parsed.items
+    return asyncio.run(
+        rss_module.RssConnector(store, "cat").get_article_html(item.id)
+    )[0]
+
+
+def test_only_a_feed_that_opted_in_links_an_open_copy(tmp_path, monkeypatch):
+    opted_out = _thin_feed_article(tmp_path, monkeypatch, opted_in=False)
+    assert opted_out.doi == "10.9999/xyz.1"
+    assert opted_out.oa_url is None
+
+    opted_in = _thin_feed_article(tmp_path, monkeypatch, opted_in=True)
+    assert opted_in.oa_url == "https://repo.example/paper"
+    assert opted_in.oa_is_pdf is False
+
+
+def test_the_open_access_link_sits_beside_the_source():
+    from later_ink.matins.issue_epub import IssueItem, _source_line
+
+    item = IssueItem(
+        title="A paper",
+        html="<p>Abstract.</p>",
+        section="Feeds",
+        source_url="https://example.com/paper",
+        oa_url="https://pmc.example/articles/PMC1/",
+    )
+    line = _source_line(item)
+    assert "Read at the source" in line
+    assert "Open-access copy" in line
+    assert 'href="https://pmc.example/articles/PMC1/"' in line
+
+    pdf = _source_line(
+        IssueItem(
+            title="A paper",
+            html="<p>Abstract.</p>",
+            section="Feeds",
+            source_url="https://example.com/paper",
+            oa_url="https://repo.example/p.pdf",
+            oa_is_pdf=True,
+        )
+    )
+    assert "Open-access PDF" in pdf
+
+    plain = _source_line(
+        IssueItem(
+            title="A post", html="<p>x</p>", section="Feeds", source_url="https://example.com/p"
+        )
+    )
+    assert "Open-access" not in plain
+
+
+def test_the_open_access_toggle_needs_a_contact_address(client, monkeypatch):
+    secret = _signup_without_readwise(client)
+    _add_feed(client, secret)
+    feed = client.app.state.matins.list_feeds(secret)[0]
+    csrf = _csrf(client, secret)
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+
+    resp = client.post(
+        f"/{secret}/feeds/{feed.id}/unpaywall",
+        data={"csrf": csrf, "enabled": "1"},
+        follow_redirects=True,
+    )
+    assert "UNPAYWALL_EMAIL" in resp.text
+    assert client.app.state.matins.get_feed(secret, feed.id).unpaywall is False
+
+    monkeypatch.setenv("UNPAYWALL_EMAIL", "ops@example.org")
+    resp = client.post(
+        f"/{secret}/feeds/{feed.id}/unpaywall",
+        data={"csrf": csrf, "enabled": "1"},
+        follow_redirects=True,
+    )
+    assert "Looking for a free copy" in resp.text
+    assert client.app.state.matins.get_feed(secret, feed.id).unpaywall is True

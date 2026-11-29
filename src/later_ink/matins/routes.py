@@ -464,6 +464,7 @@ async def feed_detail(
             listening=config.get_tts_assets_dir() is not None,
             window_hours=limits.window_hours,
             max_per_feed=limits.max_per_feed,
+            unpaywall_email=config.get_unpaywall_email(),
             notice=notice,
             error=error,
         )
@@ -503,8 +504,7 @@ async def feed_voice(
 
 
 @router.post("/{secret}/feeds/{feed_id}/pause")
-async def pause_feed(
-    secret: str, feed_id: str, request: Request, csrf: str = Form(""), paused: str = Form("1")
+async def pause_feed(    secret: str, feed_id: str, request: Request, csrf: str = Form(""), paused: str = Form("1")
 ):
     _resolve(secret, request)
     _require_csrf(secret, csrf)
@@ -515,6 +515,42 @@ async def pause_feed(
         secret,
         to=f"feeds/{feed_id}",
         notice="Paused: left out of issues." if pausing else "Back in your issues.",
+    )
+
+
+@router.post("/{secret}/feeds/{feed_id}/unpaywall")
+async def feed_unpaywall(
+    secret: str,
+    feed_id: str,
+    request: Request,
+    csrf: str = Form(""),
+    enabled: str = Form("1"),
+):
+    """Turn the open-access lookup on or off for one feed.
+
+    Refused without a contact address rather than accepted and silently inert:
+    an operator who has not set UNPAYWALL_EMAIL gets an explanation, not a
+    checkbox that appears to do nothing.
+    """
+    _resolve(secret, request)
+    _require_csrf(secret, csrf)
+    if enabled == "1" and config.get_unpaywall_email() is None:
+        return _back(
+            secret,
+            to=f"feeds/{feed_id}",
+            error="Set UNPAYWALL_EMAIL on the server before turning this on.",
+        )
+    on = enabled == "1"
+    if not _store(request).set_feed_unpaywall(secret, feed_id, on):
+        raise HTTPException(404, "No such feed")
+    return _back(
+        secret,
+        to=f"feeds/{feed_id}",
+        notice=(
+            "Looking for a free copy of each paper."
+            if on
+            else "No open-access lookups for this feed."
+        ),
     )
 
 
@@ -2271,6 +2307,7 @@ def _feed_row(feed) -> dict:
         "last_item_at": feed.last_item_at,
         "auth_cookie_set": bool(feed.auth_cookie),
         "voice": feed.voice,
+        "unpaywall": feed.unpaywall,
     }
 
 

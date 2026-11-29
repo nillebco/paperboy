@@ -145,6 +145,17 @@ def get_feed_max_bytes() -> int:
     return _int("FEED_MAX_BYTES", 5 * 1024 * 1024, minimum=64 * 1024)
 
 
+def get_unpaywall_email() -> str | None:
+    """Contact address for the Unpaywall API. Unset turns the lookup off.
+
+    Unpaywall refuses calls that do not carry a real address, and every call
+    tells a third party which papers this instance's users are reading. So there
+    is no default: an operator has to put their address here before any DOI
+    leaves the box, and even then only feeds that opt in are asked about."""
+    raw = os.environ.get("UNPAYWALL_EMAIL", "").strip()
+    return raw or None
+
+
 def get_article_max_bytes() -> int:
     return _int("ARTICLE_MAX_BYTES", 4 * 1024 * 1024, minimum=64 * 1024)
 
