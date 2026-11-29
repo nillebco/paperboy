@@ -34,9 +34,6 @@ from . import config, extract
 from .db import Feed, MatinsStore
 
 ATOM = "{http://www.w3.org/2005/Atom}"
-RSS_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
-DC_CREATOR = "{http://purl.org/dc/elements/1.1/}creator"
-DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 MEDIA = "{http://search.yahoo.com/mrss/}"
 
 # Feed documents are attacker-influenced (a publisher, or anyone who can get a
@@ -111,7 +108,7 @@ def parse_feed(xml: bytes, feed_url: str, feed_id: str = "") -> ParsedFeed:
 
     if _localname(root) == "feed":
         title, items = _parse_atom(root, feed_url, feed_id)
-    elif _localname(root) == "rss" or root.find("channel") is not None:
+    elif _localname(root) == "rss" or _find(root, "channel") is not None:
         title, items = _parse_rss(root, feed_url, feed_id)
     elif _localname(root) == "RDF":
         title, items = _parse_rss(root, feed_url, feed_id)
@@ -127,26 +124,59 @@ def _localname(el) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+def _find(el, name: str):
+    """First direct child with this local name, in whatever namespace.
+
+    Namespace-sensitive lookup is the thing that quietly makes a valid feed look
+    empty. RSS 1.0 (RDF) puts every element in the rss 1.0 namespace, and plenty
+    of RSS 2.0 feeds declare a default one, so `find("item")` matches nothing and
+    the catalogue comes out blank rather than broken. Nature is exactly this
+    case. Local names are stable across all three dialects; namespaces are not.
+    """
+    for child in el:
+        if _localname(child) == name:
+            return child
+    return None
+
+
+def _iter(el, name: str):
+    """Every descendant with this local name, whatever namespace it is in."""
+    for node in el.iter():
+        if _localname(node) == name:
+            yield node
+
+
 def _parse_rss(root, feed_url: str, feed_id: str) -> tuple[str, list[FeedItem]]:
-    channel = root.find("channel")
+    # RSS 2.0 nests its items inside <channel>; RSS 1.0 (RDF) puts them beside
+    # it, at the top level. Walking from whichever of the two holds them covers
+    # both dialects without asking which one this is.
+    channel = _find(root, "channel")
     if channel is None:
-        channel = root  # RSS 1.0 (RDF) carries items at the top level
-    title = _text(channel.find("title")) or feed_url
+        channel = root
+    title = _text(_find(channel, "title")) or feed_url
     items: list[FeedItem] = []
-    for item in channel.iter("item"):
-        link = _text(item.find("link")) or _guid_link(item)
+    # From the root, not from <channel>: RSS 1.0 carries its items beside the
+    # channel and RSS 2.0 inside it, and this walk finds them either way.
+    for item in _iter(root, "item"):
+        link = _text(_find(item, "link")) or _guid_link(item)
         if not link:
             continue
-        content = _element_html(item.find(RSS_CONTENT)) or _element_html(item.find("description"))
+        content = _element_html(_find(item, "encoded")) or _element_html(
+            _find(item, "description")
+        )
+        # pubDate is RSS 2.0, dc:date is RSS 1.0, prism:publicationDate is what
+        # some publishers (Nature among them) add alongside the DOI metadata.
         published = _parse_date(
-            _text(item.find("pubDate")) or _text(item.find(DC_DATE))
+            _text(_find(item, "pubDate"))
+            or _text(_find(item, "date"))
+            or _text(_find(item, "publicationDate"))
         )
         items.append(
             FeedItem(
                 id=_item_id(feed_id, link),
-                title=_text(item.find("title")) or link,
+                title=_text(_find(item, "title")) or link,
                 link=link,
-                author=_text(item.find(DC_CREATOR)) or _text(item.find("author")),
+                author=_text(_find(item, "creator")) or _text(_find(item, "author")),
                 summary=_summary(content),
                 content_html=content,
                 published=published,
@@ -193,7 +223,7 @@ def _item_id(feed_id: str, link: str) -> str:
 
 
 def _guid_link(item) -> str:
-    guid = item.find("guid")
+    guid = _find(item, "guid")
     if guid is None:
         return ""
     if guid.get("isPermaLink", "true").lower() == "false":
@@ -216,13 +246,15 @@ def _atom_link(entry) -> str:
 
 
 def _rss_image(item) -> str | None:
-    enclosure = item.find("enclosure")
+    enclosure = _find(item, "enclosure")
     if enclosure is not None:
         kind = (enclosure.get("type") or "").lower()
         url = (enclosure.get("url") or "").strip()
         if url and kind.startswith("image/"):
             return url
     media = item.find(f"{MEDIA}content")
+    if media is None:
+        media = _find(item, "content")
     if media is not None:
         url = (media.get("url") or "").strip()
         medium = (media.get("medium") or "").lower()

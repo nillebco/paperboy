@@ -104,6 +104,44 @@ def test_parse_rejects_non_feed():
         parse_feed(b"<html><body>not a feed</body></html>", "https://example.com", "x")
 
 
+RSS10_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns="http://purl.org/rss/1.0/"
+         xmlns:content="http://purl.org/rss/1.0/modules/content/"
+         xmlns:dc="http://purl.org/dc/elements/1.1/"
+         xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+  <channel rdf:about="https://feeds.example.com/journal/rss/current">
+    <title>Journal</title>
+    <items><rdf:Seq><rdf:li rdf:resource="https://example.com/a"/></rdf:Seq></items>
+  </channel>
+  <item rdf:about="https://example.com/a">
+    <title>RSS 1.0 story</title>
+    <link>https://example.com/a</link>
+    <dc:title>RSS 1.0 story</dc:title>
+    <dc:creator>Cy Author</dc:creator>
+    <dc:date>2026-10-30</dc:date>
+    <content:encoded>&lt;p&gt;One-line teaser.&lt;/p&gt;</content:encoded>
+  </item>
+</rdf:RDF>
+"""
+
+
+def test_parse_rss10_items_outside_the_channel():
+    """RSS 1.0 (RDF) is namespaced and carries items as siblings of <channel>.
+
+    The Nature feed is exactly this shape, and a namespace-sensitive lookup
+    found its channel but no items, so a valid feed listed nothing at all.
+    """
+    parsed = parse_feed(RSS10_XML, "https://feeds.example.com/journal/rss/current", "j1")
+    assert parsed.title == "Journal"
+    [item] = parsed.items
+    assert item.title == "RSS 1.0 story"
+    assert item.link == "https://example.com/a"
+    assert item.author == "Cy Author"
+    assert item.published == datetime(2026, 10, 30)
+    assert "One-line teaser" in item.content_html
+
+
 # ---------------------------------------------------------------- extraction
 
 
