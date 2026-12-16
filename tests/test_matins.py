@@ -466,9 +466,11 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ALLOW_FREE_SIGNUP", "1")
     monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setenv("MATINS_SCHEDULER", "0")
-    # The fixture's feed has fixed dates; a wide window keeps freshness checks
-    # from turning the suite red as the wall clock moves past them.
-    monkeypatch.setenv("ISSUE_WINDOW_HOURS", "720")
+    # The fixture's feed has fixed dates (30 Oct 2026); the window reaches back to
+    # them from today, so freshness checks never turn the suite red as the wall
+    # clock moves on (a fixed 720 h did, on 29 Nov).
+    since = datetime.now(UTC) - datetime(2026, 10, 29, tzinfo=UTC)
+    monkeypatch.setenv("ISSUE_WINDOW_HOURS", str(int(since.total_seconds() // 3600) + 720))
     monkeypatch.setenv("BASE_URL", "https://matins.example")
     monkeypatch.delenv("READWISE_TOKEN", raising=False)
     clear_cache()

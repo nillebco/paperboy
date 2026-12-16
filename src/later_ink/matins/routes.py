@@ -24,14 +24,31 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from lxml.html import fragment_fromstring, tostring
 
 from .. import config as app_config
 from .. import opds
 from ..connectors.base import Article, ArticleUnavailable, UpstreamError
 from ..fetch import fetch_bytes
-from . import catalogues, config, extract, notify, pages, rss, speech, taste, voices, webhooks
+from . import (
+    catalogues,
+    config,
+    extract,
+    notify,
+    pages,
+    rss,
+    speech,
+    taste,
+    voices,
+    webhooks,
+)
 from .identity import identity_key
 from .issues import (
     IssueLimits,

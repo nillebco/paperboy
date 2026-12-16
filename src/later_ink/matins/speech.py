@@ -191,7 +191,7 @@ class Speech:
             self._waiters.setdefault(key, []).append((loop, future))
         try:
             await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
         return path if path.is_file() else None
 
