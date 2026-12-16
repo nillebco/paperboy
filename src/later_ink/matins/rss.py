@@ -30,7 +30,7 @@ from ..connectors.base import (
     Folder,
     UpstreamError,
 )
-from ..fetch import fetch_bytes
+from ..fetch import PAGE_TYPES, fetch_bytes
 from . import config, extract, unpaywall
 from .db import Feed, MatinsStore
 
@@ -642,6 +642,7 @@ class RssConnector(Connector):
                 url,
                 timeout=config.get_feed_fetch_timeout(),
                 max_bytes=config.get_article_max_bytes(),
+                allowed_types=PAGE_TYPES,
                 headers={"Cookie": cookie} if cookie else None,
             )
         if result is None:

@@ -24,7 +24,7 @@ from ..connectors.base import (
     Folder,
     UpstreamError,
 )
-from ..fetch import fetch_bytes
+from ..fetch import PAGE_TYPES, fetch_bytes
 from . import config, extract
 from .db import MatinsStore, SavedItem
 
@@ -222,6 +222,7 @@ async def _fetch_page(url: str) -> str | None:
             url,
             timeout=config.get_feed_fetch_timeout(),
             max_bytes=config.get_article_max_bytes(),
+            allowed_types=PAGE_TYPES,
         )
     if result is None:
         return None

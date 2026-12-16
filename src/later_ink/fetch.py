@@ -36,6 +36,11 @@ logger = logging.getLogger(__name__)
 
 MAX_REDIRECTS = 2
 
+# What may be decoded as a web page. Anything else (a PDF, an archive, an image)
+# is binary: decoded as text and parsed as HTML, it prints the file itself in
+# the reader. A missing Content-Type is let through as probably HTML.
+PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain", ""})
+
 
 # A tiny suffix set, enough for the domains this app is pointed at. This is a
 # cookie-leak guard, not a browser security boundary.

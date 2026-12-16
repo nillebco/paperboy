@@ -3340,3 +3340,30 @@ def test_the_open_access_toggle_needs_a_contact_address(client, monkeypatch):
     )
     assert "Looking for a free copy" in resp.text
     assert client.app.state.matins.get_feed(secret, feed.id).unpaywall is True
+
+
+def test_pdf_behind_an_item_link_is_not_decoded_as_a_page(monkeypatch):
+    """A link that serves a PDF must yield no page, not the file as text."""
+    import asyncio
+
+    import httpx
+
+    from later_ink import fetch
+    from later_ink.matins.rss import RssConnector
+
+    async def allow(url):
+        return None
+
+    def handler(request):
+        return httpx.Response(
+            200, content=b"%PDF-1.7\n" + b"\x00\xff" * 500, headers={"content-type": "application/pdf"}
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(fetch, "_validate", allow)
+    monkeypatch.setattr(
+        "later_ink.matins.rss.httpx.AsyncClient",
+        lambda *a, **k: real(*a, transport=httpx.MockTransport(handler), **k),
+    )
+    connector = RssConnector(None, "secret")
+    assert asyncio.run(connector._fetch_page("https://example.com/paper.pdf")) is None
