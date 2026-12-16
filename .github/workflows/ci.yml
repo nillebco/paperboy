@@ -6,6 +6,8 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  # Re-run by hand (gh workflow run ci.yml); the OCI deploy waits for green checks on main.
+  workflow_dispatch:
 
 # A new push to the same PR makes the previous run's answer irrelevant.
 concurrency:
