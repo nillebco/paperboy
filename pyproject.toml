@@ -15,6 +15,8 @@ dependencies = [
     "python-multipart>=0.0.9",
     "cryptography>=42.0",
     "pillow>=10.0",
+    # PDF text for feed items that link to a paper (matins/extract.py).
+    "pypdf>=6.0",
     "numpy>=2.0",
     # Server-side Listen (speech.py): Kokoro through onnxruntime, MP3 out.
     "kokoro-onnx>=0.6.1",

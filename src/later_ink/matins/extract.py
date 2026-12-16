@@ -1,4 +1,4 @@
-"""Turn a web page into readable article HTML, with no new dependency.
+"""Turn a web page (or a PDF) into readable article HTML.
 
 The upstream connectors never need this: Readwise, Wallabag and Instapaper have
 already extracted the article before we see it. RSS does not — a feed hands us a
@@ -13,12 +13,22 @@ falls back to the feed's own content, which is what the feed author chose to
 publish anyway.
 """
 
+import io
+import logging
 import re
 from html import escape
 from urllib.parse import urlsplit
 
 from lxml.html import HtmlElement, document_fromstring, tostring
 from readability import Document
+
+logger = logging.getLogger(__name__)
+
+PDF_TYPE = "application/pdf"
+# A PDF can be a book. Past these, the rest is dropped rather than printed:
+# the reader and the issue builder are for a morning paper, not a thesis.
+_PDF_MAX_PAGES = 60
+_PDF_MAX_CHARS = 200_000
 
 # Removed before scoring, not after: a page whose navigation is a third of its
 # text should not out-score the article for that reason.
@@ -384,3 +394,52 @@ def _inner_html(el) -> str:
     if el.text and el.text.strip():
         parts.insert(0, el.text.strip())
     return "".join(parts)
+
+
+def decode_page(body: bytes, media_type: str, url: str) -> str | None:
+    """A fetched response as HTML for `html_to_content`, or None if unreadable.
+
+    HTML is decoded as text; a PDF is turned into paragraphs. Images embedded in
+    the PDF are not carried over: they have no URL to fetch, so the fragment
+    links to the original instead."""
+    if media_type == PDF_TYPE:
+        return pdf_to_html(body, url)
+    return body.decode("utf-8", errors="replace")
+
+
+def pdf_to_html(body: bytes, url: str) -> str | None:
+    """Text of a PDF as a minimal HTML page, capped in pages and characters."""
+    from pypdf import PdfReader
+
+    try:
+        reader = PdfReader(io.BytesIO(body))
+        if reader.is_encrypted:
+            return None
+        texts: list[str] = []
+        total = 0
+        for page in reader.pages[:_PDF_MAX_PAGES]:
+            text = page.extract_text() or ""
+            texts.append(text)
+            total += len(text)
+            if total >= _PDF_MAX_CHARS:
+                break
+    except Exception:  # pypdf raises a zoo of types on damaged files
+        logger.debug("unreadable pdf", exc_info=True)
+        return None
+
+    paragraphs = _pdf_paragraphs("\n\n".join(texts)[:_PDF_MAX_CHARS])
+    if not paragraphs:
+        return None  # scanned pages: no text layer, nothing to show
+    link = f'<p><a href="{escape(url, quote=True)}">Open the original PDF</a> (text only)</p>'
+    return "<html><body><article>" + link + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + "</article></body></html>"
+
+
+def _pdf_paragraphs(text: str) -> list[str]:
+    """Rejoin PDF line breaks: blank lines separate paragraphs, the rest is wrap."""
+    out = []
+    for block in re.split(r"\n\s*\n", text):
+        joined = re.sub(r"(\w)-\n(\w)", r"\1\2", block)
+        joined = " ".join(joined.split())
+        if joined:
+            out.append(joined)
+    return out

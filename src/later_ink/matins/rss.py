@@ -647,8 +647,8 @@ class RssConnector(Connector):
             )
         if result is None:
             return None
-        body, _media_type = result
-        return body.decode("utf-8", errors="replace")
+        body, media_type = result
+        return extract.decode_page(body, media_type, url)
 
 
 def _recent(items: list[FeedItem], since: datetime | None) -> list[FeedItem]:

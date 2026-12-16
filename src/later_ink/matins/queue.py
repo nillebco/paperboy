@@ -226,5 +226,5 @@ async def _fetch_page(url: str) -> str | None:
         )
     if result is None:
         return None
-    body, _media_type = result
-    return body.decode("utf-8", errors="replace")
+    body, media_type = result
+    return extract.decode_page(body, media_type, url)

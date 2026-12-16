@@ -3342,8 +3342,8 @@ def test_the_open_access_toggle_needs_a_contact_address(client, monkeypatch):
     assert client.app.state.matins.get_feed(secret, feed.id).unpaywall is True
 
 
-def test_pdf_behind_an_item_link_is_not_decoded_as_a_page(monkeypatch):
-    """A link that serves a PDF must yield no page, not the file as text."""
+def test_unreadable_pdf_behind_an_item_link_yields_no_page(monkeypatch):
+    """A damaged PDF must yield no page, never its bytes as text."""
     import asyncio
 
     import httpx
@@ -3367,3 +3367,32 @@ def test_pdf_behind_an_item_link_is_not_decoded_as_a_page(monkeypatch):
     )
     connector = RssConnector(None, "secret")
     assert asyncio.run(connector._fetch_page("https://example.com/paper.pdf")) is None
+
+
+def _tiny_pdf(text: bytes) -> bytes:
+    stream = b"BT /F1 12 Tf 20 250 Td (" + text + b") Tj ET"
+    objs = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R"
+        b"/Resources<</Font<</F1 5 0 R>>>>>>",
+        b"<</Length %d>>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+
+
+def test_pdf_text_is_extracted_with_a_link_to_the_original():
+    from later_ink.matins import extract
+
+    html = extract.decode_page(_tiny_pdf(b"Hello Matins"), "application/pdf", "https://e.com/a.pdf")
+    assert "Hello Matins" in html
+    assert 'href="https://e.com/a.pdf"' in html
+    assert extract.decode_page(b"%PDF-1.4 junk", "application/pdf", "https://e.com/a.pdf") is None
