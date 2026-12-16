@@ -142,6 +142,19 @@ def test_parse_rss10_items_outside_the_channel():
     assert "One-line teaser" in item.content_html
 
 
+def test_parse_drops_inline_markup_from_titles():
+    """Escaped or embedded <em> in a title is styling, not text to show."""
+    xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
+      <item><title>Why &lt;em&gt;Nature&lt;/em&gt; &amp;amp; a &lt; b</title>
+        <link>https://example.com/a</link></item>
+      <item><title>A <![CDATA[<i>Cell</i>]]> paper</title>
+        <link>https://example.com/b</link></item>
+    </channel></rss>"""
+    first, second = parse_feed(xml, "https://example.com/feed", "f").items
+    assert first.title == "Why Nature & a < b"
+    assert second.title == "A Cell paper"
+
+
 # ---------------------------------------------------------------- extraction
 
 

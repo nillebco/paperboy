@@ -309,14 +309,19 @@ def _parse_date(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
+_INLINE_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>")
+
+
 def _text(el) -> str:
     if el is None:
         return ""
     raw = el.text_content() if hasattr(el, "text_content") else el.text or ""
     # Publishers double-encode: the title is HTML-escaped, then XML-escaped, so
     # lxml decodes once and "AI Isn&#x27;t…" survives as literal text. Decoding
-    # again is safe here because this is a text field, never markup.
-    return " ".join(unescape(raw).split())
+    # again is safe here because this is a text field, never markup. Inline
+    # tags some feeds put in titles ("<em>Nature</em>") are dropped for the same
+    # reason: they would otherwise be shown escaped, as literal "<em>".
+    return " ".join(_INLINE_TAG.sub("", unescape(raw)).split())
 
 
 def _element_html(el) -> str | None:
