@@ -60,3 +60,4 @@ select = ["E4", "E7", "E9", "F", "I", "UP"]
 # parameter, which pyflakes reads as a redefinition of the import.
 "tests/test_speech.py" = ["F811"]
 "tests/test_dropbox.py" = ["F811"]
+"tests/test_front_page.py" = ["F811"]

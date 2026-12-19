@@ -325,12 +325,12 @@ def test_issue_images_do_not_collide_between_articles():
     """Every document numbers its images from zero; in one book that means
     chapter two silently overwrites chapter one's first image."""
     import httpx
+    from PIL import Image
 
-    png = bytes.fromhex(
-        "89504e470d0a1a0a0000000d494844520000000100000001080600000"
-        "01f15c4890000000d49444154789c626001000000ffff030000060005"
-        "57bfabd40000000049454e44ae426082"
-    )
+    # A real, decodable PNG: the e-ink pass drops images it cannot decode.
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(buf, format="PNG")
+    png = buf.getvalue()
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=png, headers={"content-type": "image/png"})
