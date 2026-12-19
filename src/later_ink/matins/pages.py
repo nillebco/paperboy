@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from ..pages import _COPY_JS as COPY_JS
 from ..pages import _DEVICE_VOICES_JS as DEVICE_VOICES_JS
 from .front_page import LAYOUTS as COVER_LAYOUTS
+from .starters import grouped as starter_groups
 
 REPO_URL = "https://github.com/nillebco/paperboy"
 
@@ -422,7 +423,7 @@ def _edition(issue: dict, timezone: str) -> str:
 def _checklist(*, secret: str, feeds: int, issues: int) -> str:
     base = f"/{escape(secret)}"
     steps = [
-        (feeds > 0, f'<a href="{base}/feeds">Add your first feed</a> — paste a site or feed address'),
+        (feeds > 0, f'<a href="{base}/feeds">Add your first feeds</a> — pick a suggested source or paste a site'),
         (issues > 0, f'<a href="{base}/issues/preview">Compose your first issue</a> and check how it reads'),
         (issues > 0, f'<a href="{base}/settings#reader">Add this catalogue to your e-reader</a> to get it there'),
     ]
@@ -609,9 +610,10 @@ def feeds_page(
         f'<div class="card">{rows}</div>'
         if feeds
         else '<div class="card"><p>No feeds yet.</p><p class="meta">Most blogs, '
-        "newspapers and newsletters publish one. Paste the site's address above and "
-        "Matins will look for it.</p></div>"
+        "newspapers and newsletters publish one. Paste the site's address above, or "
+        "start with a few of the suggestions below.</p></div>"
     )
+    suggested = _suggestions(base, csrf, {feed["url"] for feed in feeds})
     checked = max((feed["fetched_at"] or 0 for feed in feeds), default=0)
     refresh = (
         f"""<div class="actions">
@@ -640,12 +642,15 @@ def feeds_page(
     <input type="url" id="feed-url" name="url" placeholder="https://example.com" required>
     <button class="btn primary" type="submit">Add</button>
   </form>
-  <p class="hint">A feed address or just the site: Matins finds the feed a site advertises.</p>
+  <p class="hint">A feed address or just the site: Matins finds the feed a site advertises.
+  <a href="{base}/feeds/guide">What is a feed, and where do I find one?</a></p>
 </div>
 
+{suggested if not feeds else ""}
 <h2>{_plural(len(feeds), "subscription")}</h2>
 {listing}
 {refresh}
+{suggested if feeds else ""}
 
 <h2>Curator sources</h2>
 <div class="card">
@@ -673,6 +678,94 @@ def feeds_page(
 </div>
 """
     return _shell(secret, "feeds", "Feeds", body, notice=notice, error=error)
+
+
+def _suggestions(base: str, csrf: str, subscribed: set[str]) -> str:
+    """One-click sources that print well, minus the ones already subscribed."""
+    groups = starter_groups(subscribed)
+    if not groups:
+        return ""
+    cards = "".join(
+        f"""<h3>{escape(group)}</h3>
+<div class="card">{"".join(
+            f'''<div class="row">
+  <div class="row-main">
+    <span class="row-title">{escape(s.title)}</span>
+    <span class="row-sub">{escape(s.blurb)}</span>
+  </div>
+  <div class="row-actions">{_button(f"{base}/feeds", csrf, "Add", style="tiny", fields={"url": s.url})}</div>
+</div>'''
+            for s in starters
+        )}</div>"""
+        for group, starters in groups
+    )
+    return f"""<h2>Suggested sources</h2>
+<p class="lede">Checked to print in full: whole articles, not teasers or paywall notices.</p>
+{cards}"""
+
+
+def rss_guide_page(*, secret: str) -> str:
+    base = f"/{escape(secret)}"
+    body = f"""
+<h1>About feeds</h1>
+<p class="lede">Matins builds each issue from feeds. Here is what they are and how to find them.</p>
+
+<div class="card">
+  <h2>What a feed is</h2>
+  <p>A feed (RSS or Atom) is a list a website keeps of its latest articles, in a format
+  programs read. Subscribing to one means Matins checks it every morning and picks up
+  whatever is new, with no account, no algorithm and no tracking. The site publishes;
+  you collect.</p>
+  <p>Most newspapers, magazines, blogs and newsletters have one, even when they don't
+  advertise it.</p>
+</div>
+
+<div class="card">
+  <h2>Finding one</h2>
+  <p><strong>Paste the site's address.</strong> Pages usually announce their feed in
+  their code, and Matins follows that announcement. <code>https://example.com</code> is
+  enough most of the time.</p>
+  <p>When it isn't, look for an RSS icon, or a "Feed", "RSS" or "Subscribe" link in the
+  page footer. Or try the usual addresses:</p>
+  <ul>
+    <li><code>/feed</code>, <code>/rss</code>, <code>/rss.xml</code>, <code>/atom.xml</code>,
+    <code>/index.xml</code> after the site's address</li>
+    <li>Substack newsletters: <code>https://name.substack.com/feed</code></li>
+    <li>Medium writers: <code>https://medium.com/feed/@name</code></li>
+    <li>WordPress sites: <code>/feed</code>; a single category: <code>/category/name/feed</code></li>
+    <li>Mastodon accounts: <code>https://instance/@name.rss</code></li>
+    <li>Reddit: add <code>.rss</code> to a subreddit's address</li>
+    <li>GitHub releases: <code>https://github.com/owner/repo/releases.atom</code></li>
+  </ul>
+  <p>A newspaper usually has one feed per section, such as world, technology or
+  culture. A section feed gives a tighter issue than the front page.</p>
+</div>
+
+<div class="card">
+  <h2>What prints well</h2>
+  <p>Many feeds carry only a summary. Matins then fetches the article's page and keeps
+  the text, so the issue has the whole piece anyway. That works unless the site stands
+  in the way:</p>
+  <ul>
+    <li><strong>Paywalls</strong> leave only the first paragraph. If you subscribe to
+    the paper, open the feed's page in Matins and add your session cookie.</li>
+    <li><strong>Link aggregators</strong>, such as Hacker News, point at other sites.
+    Matins follows the link, but the quality is whatever each site gives.</li>
+    <li><strong>Video and podcast feeds</strong> have nothing to print.</li>
+  </ul>
+  <p>After you add a feed, open one of its articles from the feed's page: what you read
+  there is what prints. It's the quickest way to tell a full article from a teaser.</p>
+</div>
+
+<div class="card">
+  <h2>Coming from another reader</h2>
+  <p>Feedly, Inoreader, NetNewsWire, Reeder and most other readers export your
+  subscriptions as an <strong>OPML</strong> file. Import it from the Feeds page.</p>
+</div>
+
+<div class="actions"><a class="btn primary" href="{base}/feeds">Back to Feeds</a></div>
+"""
+    return _shell(secret, "feeds", "About feeds", body)
 
 
 _ITEM_STATE = {
@@ -2468,7 +2561,7 @@ treat it like a password.</p>
 <div class="card lead">
   <span class="url url-block" style="margin:0">{escape(catalog_url)}</span>
   <div class="actions">
-    <a class="btn primary" href="{base}/feeds">Add your first feed &rarr;</a>
+    <a class="btn primary" href="{base}/feeds">Pick your first sources &rarr;</a>
     {_button(f"{base}/regenerate", csrf, "Pick different words")}
   </div>
 </div>
