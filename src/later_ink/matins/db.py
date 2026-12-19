@@ -107,6 +107,11 @@ class Delivery:
     reader_order: str | None = None
     # Who reads aloud: "kokoro" (the browser), "server" or "device" voices.
     listen_engine: str | None = None
+    # The issue's front page: layout (front/lead/minimal), masthead name,
+    # reading times on or off. None = the defaults.
+    cover_layout: str | None = None
+    cover_name: str | None = None
+    cover_reading_time: bool = True
 
 
 @dataclass(frozen=True)
@@ -377,6 +382,9 @@ class MatinsStore:
             _ensure_column(conn, "delivery", "hidden_sources", "TEXT")
             _ensure_column(conn, "delivery", "reader_order", "TEXT")
             _ensure_column(conn, "delivery", "listen_engine", "TEXT")
+            _ensure_column(conn, "delivery", "cover_layout", "TEXT")
+            _ensure_column(conn, "delivery", "cover_name", "TEXT")
+            _ensure_column(conn, "delivery", "cover_reading_time", "INTEGER NOT NULL DEFAULT 1")
             # A linked Dropbox: where each new issue is pushed (Kobo sync).
             conn.execute(
                 """
@@ -1587,6 +1595,16 @@ class MatinsStore:
         with self._conn() as conn:
             conn.execute("UPDATE delivery SET listen_engine = ? WHERE secret = ?", (engine, secret))
 
+    def set_cover(
+        self, secret: str, *, layout: str | None, name: str | None, reading_time: bool
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE delivery SET cover_layout = ?, cover_name = ?, cover_reading_time = ?"
+                " WHERE secret = ?",
+                (layout, _blank_to_none(name), int(reading_time), secret),
+            )
+
     def set_voice(self, secret: str, voice: str | None) -> None:
         with self._conn() as conn:
             conn.execute("UPDATE delivery SET voice = ? WHERE secret = ?", (voice, secret))
@@ -1887,6 +1905,9 @@ def _delivery(row: sqlite3.Row, fernet: Fernet) -> Delivery:
         hidden_sources=row["hidden_sources"],
         reader_order=row["reader_order"],
         listen_engine=row["listen_engine"],
+        cover_layout=row["cover_layout"],
+        cover_name=row["cover_name"],
+        cover_reading_time=bool(row["cover_reading_time"]),
     )
 
 

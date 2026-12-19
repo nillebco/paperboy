@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from ..pages import _COPY_JS as COPY_JS
 from ..pages import _DEVICE_VOICES_JS as DEVICE_VOICES_JS
+from .front_page import LAYOUTS as COVER_LAYOUTS
 
 REPO_URL = "https://github.com/nillebco/paperboy"
 
@@ -1320,6 +1321,9 @@ def settings_page(
     auto_select: bool,
     show_dates: bool,
     webhook_secret_set: bool,
+    cover_layout: str = "front",
+    cover_name: str = "",
+    cover_reading_time: bool = True,
     voice_choices: dict[str, str] | None = None,
     listening: bool = False,
     listen_engine: str = "kokoro",
@@ -1352,6 +1356,10 @@ def settings_page(
             ("max_words", "Words per issue"),
             ("window_hours", "Look back (hours)"),
         )
+    )
+    layout_options = "".join(
+        f'<option value="{key}" {"selected" if key == cover_layout else ""}>{escape(label)}</option>'
+        for key, label in COVER_LAYOUTS.items()
     )
     body = f"""
 <h1>Settings</h1>
@@ -1410,6 +1418,21 @@ def settings_page(
     </label>
     <div class="grid2">{limit_fields}</div>
     <p class="hint">Blank uses the default shown. Nothing is printed twice.</p>
+  </div>
+
+  <h2 id="front-page">Front page</h2>
+  <div class="card">
+    <label for="cover-layout" style="margin-top:0">Layout</label>
+    <select id="cover-layout" name="cover_layout">{layout_options}</select>
+    <p class="hint">The first page of each issue, and its thumbnail in the e-reader's
+    library. Lead story falls back to the front page when the lead has no picture.</p>
+    <label for="cover-name">Publication name</label>
+    <input type="text" id="cover-name" name="cover_name" value="{escape(cover_name)}"
+      maxlength="40" placeholder="Matins">
+    <label class="check">
+      <input type="checkbox" name="cover_reading_time" value="1" {"checked" if cover_reading_time else ""}>
+      <span>Show reading times on the front page</span>
+    </label>
   </div>
 {_listening_card(secret, voice_choices or {"en": "af_heart"}, listen_engine, server_speech) if listening else ""}
 

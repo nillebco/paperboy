@@ -21,7 +21,6 @@ import httpx
 from ebooklib import epub
 from lxml.html import fromstring
 
-from .. import covers
 from ..epub import (
     NAV_CSS,
     NORMALIZE_CSS,
@@ -32,6 +31,7 @@ from ..epub import (
     _serialize,
     _strip_active_content,
 )
+from . import eink, front_page
 
 # An issue is one download, so it gets a larger image budget than a single
 # article — but still a bounded one, because the whole point is that it arrives
@@ -76,6 +76,7 @@ async def build_issue(
     items: list[IssueItem],
     language: str = "en",
     image_client: httpx.AsyncClient | None = None,
+    cover: front_page.FrontPageOptions | None = None,
 ) -> IssueBuild:
     if not items:
         raise ValueError("an issue needs at least one item")
@@ -99,6 +100,7 @@ async def build_issue(
     fallback_used = False
     image_deadline = time.monotonic() + ISSUE_IMAGE_PHASE_BUDGET
     image_budget = MAX_ISSUE_IMAGE_BYTES
+    hero: bytes | None = None
 
     try:
         for index, item in enumerate(items):
@@ -122,6 +124,9 @@ async def build_issue(
                     deadline=image_deadline,
                 )
                 image_budget -= sum(len(item.content) for item in embedded)
+                embedded = eink.prepare(doc, embedded)
+                if index == 0:
+                    hero = eink.first_image(embedded)
                 image_items.extend(embedded)
                 images_failed = images_failed or failed
                 budget_exhausted = budget_exhausted or exhausted
@@ -154,7 +159,14 @@ async def build_issue(
         if owns_client:
             await client.aclose()
 
-    book.set_cover("cover.jpg", covers.make_cover(None, title, None), create_page=True)
+    headlines = [
+        front_page.headline(item.title, item.section, item.source_url, item.word_count)
+        for item in items
+    ]
+    cover_jpg = front_page.render(
+        headlines, issue_date, cover or front_page.FrontPageOptions(), hero=hero
+    )
+    book.set_cover("cover.jpg", cover_jpg, create_page=True)
 
     book.add_item(
         epub.EpubItem(

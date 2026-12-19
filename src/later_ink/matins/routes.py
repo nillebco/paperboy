@@ -42,6 +42,7 @@ from . import (
     config,
     dropbox,
     extract,
+    front_page,
     notify,
     pages,
     rss,
@@ -1761,6 +1762,9 @@ async def settings_post(
     auto_select: str = Form("1"),
     show_dates: str = Form(""),
     listen_engine: str = Form(""),
+    cover_layout: str = Form(""),
+    cover_name: str = Form(""),
+    cover_reading_time: str = Form(""),
 ):
     """Schedule, limits and notifications. Sources have their own page."""
     _resolve(secret, request)
@@ -1777,6 +1781,9 @@ async def settings_post(
         "enabled": bool(enabled),
         "auto_select": not curated,
         "show_dates": bool(show_dates),
+        "cover_layout": cover_layout if cover_layout in front_page.LAYOUTS else None,
+        "cover_name": cover_name.strip(),
+        "cover_reading_time": bool(cover_reading_time),
         "voices": chosen if chosen is not None else _account_voices(_store(request).get_delivery(secret)),
         "listen_engine": listen_engine if listen_engine in ENGINES else None,
         "limits": {
@@ -1803,6 +1810,16 @@ async def settings_post(
         overrides["voices"] = _account_voices(_store(request).get_delivery(secret))
         return _html(
             _render_settings(request, secret, error="Unknown voice.", overrides=overrides),
+            status=400,
+        )
+    if len(cover_name.strip()) > COVER_NAME_MAX:
+        return _html(
+            _render_settings(
+                request,
+                secret,
+                error=f"The publication name is limited to {COVER_NAME_MAX} characters.",
+                overrides=overrides,
+            ),
             status=400,
         )
     if webhook_url.strip() and not _valid_url(webhook_url):
@@ -1858,6 +1875,12 @@ async def settings_post(
     _store(request).set_issue_limits(secret, **limits)
     _store(request).set_auto_select(secret, not curated)
     _store(request).set_show_dates(secret, bool(show_dates))
+    _store(request).set_cover(
+        secret,
+        layout=overrides["cover_layout"],
+        name=overrides["cover_name"],
+        reading_time=overrides["cover_reading_time"],
+    )
     if chosen is not None:
         _store(request).set_voice(secret, voices.dump_choices(chosen))
     if listen_engine == "server" and _server_speech(_store(request), secret) is None:
@@ -1865,6 +1888,9 @@ async def settings_post(
     if listen_engine in ENGINES:
         _store(request).set_listen_engine(secret, None if listen_engine == "kokoro" else listen_engine)
     return RedirectResponse(f"/{secret}/settings?saved=1", status_code=303)
+
+
+COVER_NAME_MAX = 40
 
 
 def _posted_voices(form) -> dict[str, str] | None | bool:
@@ -2578,6 +2604,9 @@ def _render_settings(
         "enabled": bool(delivery.enabled) if delivery else True,
         "auto_select": delivery.auto_select if delivery else True,
         "show_dates": delivery.show_dates if delivery else True,
+        "cover_layout": (delivery.cover_layout if delivery else None) or front_page.DEFAULT_LAYOUT,
+        "cover_name": (delivery.cover_name if delivery else None) or "",
+        "cover_reading_time": delivery.cover_reading_time if delivery else True,
         "voices": _account_voices(delivery),
         "listen_engine": None,
         "limits": {
@@ -2599,6 +2628,9 @@ def _render_settings(
         enabled=values["enabled"],
         auto_select=values["auto_select"],
         show_dates=values["show_dates"],
+        cover_layout=values["cover_layout"] or front_page.DEFAULT_LAYOUT,
+        cover_name=values["cover_name"],
+        cover_reading_time=values["cover_reading_time"],
         voice_choices=values["voices"],
         listening=config.get_tts_assets_dir() is not None,
         listen_engine=values["listen_engine"],

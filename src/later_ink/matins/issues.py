@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from .. import config as app_config
 from ..connectors.base import ArticleUnavailable, UpstreamError
 from ..epub import BuildResult
-from . import config, dropbox, extract, notify, taste, webhooks
+from . import config, dropbox, extract, front_page, notify, taste, webhooks
 from .db import Issue, MatinsStore
 from .issue_epub import IssueItem, build_issue
 
@@ -58,6 +58,14 @@ class IssueLimits:
     max_words: int
     window_hours: int
     max_saved: int
+
+
+def cover_options(delivery) -> front_page.FrontPageOptions:
+    return front_page.FrontPageOptions(
+        name=getattr(delivery, "cover_name", None) or front_page.DEFAULT_NAME,
+        reading_time=getattr(delivery, "cover_reading_time", True),
+        layout=getattr(delivery, "cover_layout", None) or front_page.DEFAULT_LAYOUT,
+    )
 
 
 def limits_for(delivery) -> IssueLimits:
@@ -188,12 +196,14 @@ class IssueService:
             )
             return None
 
-        title = f"Matins — {datetime.fromisoformat(local_day):%A %d %B %Y}"
+        cover = cover_options(self.store.get_delivery(secret))
+        title = f"{cover.name} — {datetime.fromisoformat(local_day):%A %d %B %Y}"
         build = await build_issue(
             title=title,
             issue_date=now,
             items=items,
             language=_language(items),
+            cover=cover,
         )
         issue_id = self.store.new_issue_id()
         path = self._write(secret, issue_id, build.result)
