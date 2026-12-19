@@ -40,6 +40,7 @@ from ..fetch import fetch_bytes
 from . import (
     catalogues,
     config,
+    dropbox,
     extract,
     notify,
     pages,
@@ -1950,6 +1951,118 @@ async def test_webhook(secret: str, request: Request, csrf: str = Form("")):
     )
 
 
+# ------------------------------------------------------------------ dropbox
+
+
+@router.get("/{secret}/settings/dropbox/connect")
+async def dropbox_connect(secret: str, request: Request, csrf: str = ""):
+    """Start linking a Dropbox. A link, not a form: the page's CSP has
+    `form-action 'self'`, which browsers also apply to a form's redirect."""
+    _resolve(secret, request)
+    _require_csrf(secret, csrf)
+    if not dropbox.enabled():
+        raise HTTPException(404)
+    base_url = app_config.get_base_url()
+    nonce = dropbox.new_nonce()
+    state = _store(request).seal(f"{secret} {nonce}")
+    response = RedirectResponse(dropbox.authorize_url(base_url, state), status_code=303)
+    response.set_cookie(
+        dropbox.NONCE_COOKIE,
+        nonce,
+        max_age=dropbox.STATE_TTL,
+        path=dropbox.CALLBACK_PATH,
+        httponly=True,
+        secure=base_url.startswith("https://"),
+        samesite="lax",
+    )
+    return response
+
+
+@router.get(dropbox.CALLBACK_PATH)
+async def dropbox_callback(
+    request: Request, state: str = "", code: str = "", error: str = ""
+):
+    store = _store(request)
+    opened = store.unseal(state, ttl=dropbox.STATE_TTL) if state else None
+    secret, _, nonce = (opened or "").partition(" ")
+    cookie = request.cookies.get(dropbox.NONCE_COOKIE) or ""
+    if not secret or not nonce or not hmac.compare_digest(nonce.encode(), cookie.encode()):
+        raise HTTPException(400, "This Dropbox link expired or was not started here.")
+    _resolve(secret, request)
+    if error or not code:
+        response = _back(secret, to="settings", error="Dropbox was not linked.")
+    else:
+        base_url = app_config.get_base_url()
+        try:
+            refresh = await dropbox.exchange_code(code, base_url)
+            account = await dropbox.account_name(await dropbox.access_token(refresh))
+        except dropbox.DropboxError as e:
+            response = _back(secret, to="settings", error=str(e))
+        else:
+            previous = store.get_dropbox(secret)
+            store.set_dropbox(
+                secret,
+                refresh_token=refresh,
+                folder=previous.folder if previous else dropbox.DEFAULT_FOLDER,
+                account=account,
+            )
+            response = _back(
+                secret,
+                to="settings",
+                notice="Dropbox linked. New issues will be copied there.",
+            )
+    response.delete_cookie(dropbox.NONCE_COOKIE, path=dropbox.CALLBACK_PATH)
+    return response
+
+
+@router.post("/{secret}/settings/dropbox")
+async def dropbox_folder(
+    secret: str, request: Request, csrf: str = Form(""), folder: str = Form("")
+):
+    _resolve(secret, request)
+    _require_csrf(secret, csrf)
+    store = _store(request)
+    if store.get_dropbox(secret) is None:
+        return _back(secret, to="settings", error="Link a Dropbox first.")
+    try:
+        normalized = dropbox.normalize_folder(folder)
+    except ValueError as e:
+        return _back(secret, to="settings", error=str(e))
+    store.set_dropbox_folder(secret, normalized)
+    return _back(secret, to="settings", notice=f"Issues will go to {normalized or '/'}.")
+
+
+@router.post("/{secret}/settings/dropbox/push")
+async def dropbox_push(secret: str, request: Request, csrf: str = Form("")):
+    """Copy the latest issue now: the test button, and a way to resend."""
+    _resolve(secret, request)
+    _require_csrf(secret, csrf)
+    store = _store(request)
+    if not dropbox.enabled() or store.get_dropbox(secret) is None:
+        return _back(secret, to="settings", error="Link a Dropbox first.")
+    latest = store.list_issues(secret, limit=1)
+    if not latest:
+        return _back(secret, to="settings", error="There is no issue to send yet.")
+    try:
+        path = await _service(request).push_to_dropbox(secret, latest[0])
+    except dropbox.DropboxError as e:
+        return _back(secret, to="settings", error=str(e))
+    return _back(secret, to="settings", notice=f"Copied to Dropbox: {path}")
+
+
+@router.post("/{secret}/settings/dropbox/disconnect")
+async def dropbox_disconnect(secret: str, request: Request, csrf: str = Form("")):
+    _resolve(secret, request)
+    _require_csrf(secret, csrf)
+    store = _store(request)
+    link = store.get_dropbox(secret)
+    if link is not None:
+        if link.refresh_token:
+            await dropbox.revoke(link.refresh_token)
+        store.delete_dropbox(secret)
+    return _back(secret, to="settings", notice="Dropbox unlinked.")
+
+
 # ------------------------------------------------------------------ issues
 
 
@@ -2495,6 +2608,8 @@ def _render_settings(
         defaults={key: getattr(defaults, key) for key in LIMIT_BOUNDS},
         bounds=LIMIT_BOUNDS,
         schedule_label=_schedule_label(request, secret),
+        dropbox_available=dropbox.enabled(),
+        dropbox_link=store.get_dropbox(secret),
         notice=notice,
         error=error,
     )

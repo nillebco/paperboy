@@ -7,8 +7,9 @@ merge conflict. Same file, same WAL, disjoint tables.
 
 Nothing here is account content by default — feeds list URLs the user chose,
 and the read-later queue stores links, not article bodies. The one secret kept
-is the webhook signing key, Fernet-encrypted with the app key so a stolen copy
-of app.db cannot be used to forge deliveries to a user's endpoint.
+are the webhook signing key and the Dropbox refresh token, Fernet-encrypted with
+the app key so a stolen copy of app.db cannot be used to forge deliveries to a
+user's endpoint or write into their Dropbox.
 """
 
 import hashlib
@@ -106,6 +107,19 @@ class Delivery:
     reader_order: str | None = None
     # Who reads aloud: "kokoro" (the browser), "server" or "device" voices.
     listen_engine: str | None = None
+
+
+@dataclass(frozen=True)
+class DropboxLink:
+    secret: str
+    # None when the app key changed and the token can no longer be decrypted.
+    refresh_token: str | None
+    folder: str
+    account: str | None
+    connected_at: float
+    last_push_at: float | None
+    last_path: str | None
+    last_error: str | None
 
 
 @dataclass(frozen=True)
@@ -363,6 +377,21 @@ class MatinsStore:
             _ensure_column(conn, "delivery", "hidden_sources", "TEXT")
             _ensure_column(conn, "delivery", "reader_order", "TEXT")
             _ensure_column(conn, "delivery", "listen_engine", "TEXT")
+            # A linked Dropbox: where each new issue is pushed (Kobo sync).
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS dropbox (
+                    secret TEXT PRIMARY KEY,
+                    refresh_token TEXT NOT NULL,
+                    folder TEXT NOT NULL,
+                    account TEXT,
+                    connected_at REAL NOT NULL,
+                    last_push_at REAL,
+                    last_path TEXT,
+                    last_error TEXT
+                )
+                """
+            )
             # Articles the user took out of the next issue. Kept with their title
             # so the list can offer "put it back" without refetching the feed.
             conn.execute(
@@ -1400,6 +1429,7 @@ class MatinsStore:
             conn.execute("DELETE FROM article_signals WHERE secret = ?", (secret,))
             conn.execute("DELETE FROM archived_articles WHERE secret = ?", (secret,))
             conn.execute("DELETE FROM article_events WHERE secret = ?", (secret,))
+            conn.execute("DELETE FROM dropbox WHERE secret = ?", (secret,))
 
     def rename_secret(self, old: str, new: str) -> None:
         """Move everything to a new secret when the catalogue URL is rotated.
@@ -1597,6 +1627,75 @@ class MatinsStore:
             rows = conn.execute("SELECT * FROM delivery WHERE enabled = 1").fetchall()
         return [_delivery(r, self._fernet) for r in rows]
 
+    # ------------------------------------------------------------- dropbox
+
+    def seal(self, text: str) -> str:
+        """Encrypt and authenticate a short value with the app key (OAuth state)."""
+        return self._fernet.encrypt(text.encode()).decode()
+
+    def unseal(self, token: str, *, ttl: int) -> str | None:
+        try:
+            return self._fernet.decrypt(token.encode(), ttl=ttl).decode()
+        except (InvalidToken, ValueError):
+            return None
+
+    def set_dropbox(
+        self, secret: str, *, refresh_token: str, folder: str, account: str | None
+    ) -> None:
+        blob = self._fernet.encrypt(refresh_token.encode()).decode()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO dropbox (secret, refresh_token, folder, account, connected_at)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT (secret) DO UPDATE SET"
+                " refresh_token = excluded.refresh_token, account = excluded.account,"
+                " connected_at = excluded.connected_at, last_error = NULL",
+                (secret, blob, folder, account, time.time()),
+            )
+
+    def set_dropbox_folder(self, secret: str, folder: str) -> None:
+        with self._conn() as conn:
+            conn.execute("UPDATE dropbox SET folder = ? WHERE secret = ?", (folder, secret))
+
+    def record_dropbox_push(
+        self, secret: str, *, path: str | None = None, error: str | None = None
+    ) -> None:
+        """Remember the last outcome, so settings can say why nothing arrived."""
+        with self._conn() as conn:
+            if error is None:
+                conn.execute(
+                    "UPDATE dropbox SET last_push_at = ?, last_path = ?, last_error = NULL"
+                    " WHERE secret = ?",
+                    (time.time(), path, secret),
+                )
+            else:
+                conn.execute(
+                    "UPDATE dropbox SET last_error = ? WHERE secret = ?", (error, secret)
+                )
+
+    def get_dropbox(self, secret: str) -> DropboxLink | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM dropbox WHERE secret = ?", (secret,)).fetchone()
+        if row is None:
+            return None
+        try:
+            token = self._fernet.decrypt(row["refresh_token"].encode()).decode()
+        except InvalidToken:
+            token = None
+        return DropboxLink(
+            secret=row["secret"],
+            refresh_token=token,
+            folder=row["folder"],
+            account=row["account"],
+            connected_at=row["connected_at"],
+            last_push_at=row["last_push_at"],
+            last_path=row["last_path"],
+            last_error=row["last_error"],
+        )
+
+    def delete_dropbox(self, secret: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM dropbox WHERE secret = ?", (secret,))
+
 
 def _backfill_email_keys(conn: sqlite3.Connection) -> None:
     """Give every linked address the key of the mailbox behind it.
@@ -1689,6 +1788,7 @@ _SECRET_TABLES = (
     "article_signals",
     "archived_articles",
     "article_events",
+    "dropbox",
 )
 
 

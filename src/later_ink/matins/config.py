@@ -168,6 +168,15 @@ def get_webhook_attempts() -> int:
     return _int("WEBHOOK_ATTEMPTS", 3, minimum=1)
 
 
+def get_dropbox_app() -> tuple[str, str] | None:
+    """The instance's Dropbox app (key, secret), or None to hide the feature.
+
+    One app serves every catalogue; each reader links their own account."""
+    key = os.environ.get("DROPBOX_APP_KEY", "").strip()
+    secret = os.environ.get("DROPBOX_APP_SECRET", "").strip()
+    return (key, secret) if key and secret else None
+
+
 def get_tts_assets_dir() -> Path | None:
     """The vendored text-to-speech files (scripts/vendor_tts.py), or None.
 

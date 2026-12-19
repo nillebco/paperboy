@@ -59,3 +59,4 @@ select = ["E4", "E7", "E9", "F", "I", "UP"]
 # Shares test_matins' `client` fixture by importing it; pytest injects it as a
 # parameter, which pyflakes reads as a redefinition of the import.
 "tests/test_speech.py" = ["F811"]
+"tests/test_dropbox.py" = ["F811"]
