@@ -339,6 +339,13 @@ async def feeds_index(
     )
 
 
+@router.get("/{secret}/feeds/guide", response_class=HTMLResponse)
+async def feeds_guide(secret: str, request: Request):
+    """What a feed is and how to find one. Declared before /feeds/{feed_id}."""
+    _resolve(secret, request)
+    return _html(pages.rss_guide_page(secret=secret))
+
+
 @router.post("/{secret}/feeds")
 async def add_feed(
     secret: str, request: Request, csrf: str = Form(""), url: str = Form("")
