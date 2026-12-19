@@ -10,6 +10,7 @@ issue for today's local day?" before doing any work, and the dedupe table covers
 the case where two runs race.
 """
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -22,7 +23,7 @@ from zoneinfo import ZoneInfo
 from .. import config as app_config
 from ..connectors.base import ArticleUnavailable, UpstreamError
 from ..epub import BuildResult
-from . import config, extract, notify, taste, webhooks
+from . import config, dropbox, extract, notify, taste, webhooks
 from .db import Issue, MatinsStore
 from .issue_epub import IssueItem, build_issue
 
@@ -310,12 +311,19 @@ class IssueService:
         self.store.delete_user_data(secret)
 
     async def deliver(self, secret: str, issue: Issue) -> None:
-        """Fire the webhook and the notification email, if configured.
+        """Push to Dropbox, fire the webhook and the email, if configured.
 
         Runs after the issue is committed, so a failed delivery never means a
         missing issue — the reader can always pull it. Failures are logged, not
         raised: the caller is usually a scheduler loop that must keep going.
         """
+        # Before the notifications, so "your issue is ready" never beats the
+        # file to the e-reader's folder.
+        if dropbox.enabled() and self.store.get_dropbox(secret):
+            try:
+                await self.push_to_dropbox(secret, issue)
+            except dropbox.DropboxError as e:
+                logger.warning("dropbox push for %s failed: %s", issue.id, e)
         delivery = self.store.get_delivery(secret)
         if delivery is None:
             return
@@ -331,6 +339,31 @@ class IssueService:
         email = delivery.email or self.store.email_for_secret(secret)
         if email:
             await notify.send_issue_notification(email, issue, catalog_url, issue_url)
+
+    async def push_to_dropbox(self, secret: str, issue: Issue) -> str:
+        """Upload the issue's EPUB to the linked Dropbox. Returns the path.
+
+        Records the outcome either way, so settings can show the last push or
+        the reason it failed (a revoked app, a full Dropbox)."""
+        link = self.store.get_dropbox(secret)
+        if link is None:
+            raise dropbox.DropboxError("No Dropbox is linked.")
+        if link.refresh_token is None:
+            error = "The Dropbox link no longer decrypts; connect it again."
+            self.store.record_dropbox_push(secret, error=error)
+            raise dropbox.DropboxError(error)
+        try:
+            content = await asyncio.to_thread(Path(issue.path).read_bytes)
+            path = await dropbox.push(link.refresh_token, link.folder, issue.title, content)
+        except OSError as e:
+            error = f"The issue file could not be read: {e.strerror or e}"
+            self.store.record_dropbox_push(secret, error=error)
+            raise dropbox.DropboxError(error) from e
+        except dropbox.DropboxError as e:
+            self.store.record_dropbox_push(secret, error=str(e))
+            raise
+        self.store.record_dropbox_push(secret, path=path)
+        return path
 
     async def plan(
         self,

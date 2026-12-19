@@ -1206,6 +1206,53 @@ _ENGINES = (
 )
 
 
+def _dropbox_card(base: str, csrf: str, link) -> str:
+    """Copy each new issue into a Dropbox folder — the Kobo's way in."""
+    intro = """<p class="small">Each new issue is copied into a Dropbox folder. On a Kobo,
+  link the same Dropbox under More → Dropbox and keep the folder below: issues
+  appear in the library at the next sync, no tap needed.</p>"""
+    if link is None:
+        return f"""
+<h2 id="dropbox">Dropbox</h2>
+<div class="card">
+  {intro}
+  <div class="actions">
+    <a class="btn primary" href="{base}/settings/dropbox/connect?csrf={escape(csrf)}">Connect Dropbox</a>
+  </div>
+</div>"""
+    account = f" as {escape(link.account)}" if link.account else ""
+    if link.last_error:
+        status = f'<p class="hint">Last push failed: {escape(link.last_error)}</p>'
+    elif link.last_push_at:
+        status = (
+            f'<p class="hint">Last copied {escape(_ago(link.last_push_at))}: '
+            f"<code>{escape(link.last_path or '')}</code></p>"
+        )
+    else:
+        status = '<p class="hint">Nothing copied yet.</p>'
+    return f"""
+<h2 id="dropbox">Dropbox</h2>
+<div class="card">
+  {intro}
+  <p class="small">Linked{account}.</p>
+  <form method="post" action="{base}/settings/dropbox">
+    {_csrf(csrf)}
+    <label for="dropbox-folder" style="margin-top:0">Folder</label>
+    <input type="text" id="dropbox-folder" name="folder" value="{escape(link.folder)}"
+      placeholder="/Apps/Rakuten Kobo">
+    <p class="hint">The Kobo syncs <code>/Apps/Rakuten Kobo</code>.</p>
+    {status}
+    <div class="actions">
+      <button class="btn tiny" type="submit">Save folder</button>
+      <button class="btn tiny" type="submit" form="dropbox-push">Send the latest issue now</button>
+      <button class="btn tiny" type="submit" form="dropbox-disconnect">Disconnect</button>
+    </div>
+  </form>
+</div>
+<form id="dropbox-push" method="post" action="{base}/settings/dropbox/push">{_csrf(csrf)}</form>
+<form id="dropbox-disconnect" method="post" action="{base}/settings/dropbox/disconnect">{_csrf(csrf)}</form>"""
+
+
 def _listening_card(
     secret: str, choices: dict[str, str], engine: str = "kokoro", server: bool = False
 ) -> str:
@@ -1281,6 +1328,8 @@ def settings_page(
     defaults: dict,
     bounds: dict,
     schedule_label: str | None,
+    dropbox_available: bool = False,
+    dropbox_link=None,
     notice: str | None = None,
     error: str | None = None,
 ) -> str:
@@ -1392,6 +1441,7 @@ def settings_page(
 </form>
 <form id="test-email" method="post" action="{base}/settings/test-email">{_csrf(csrf)}</form>
 <form id="test-webhook" method="post" action="{base}/settings/test-webhook">{_csrf(csrf)}</form>
+{_dropbox_card(base, csrf, dropbox_link) if dropbox_available else ""}
 
 <h2 id="reader">Reader</h2>
 <div class="card">
