@@ -213,6 +213,7 @@ app = FastAPI(
     version=__version__,
     docs_url=None,
     redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 
@@ -375,6 +376,12 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
         )
+        # Starlette builds trailing-slash redirects from the ASGI scope, which is
+        # plain http behind the edge proxy (it only sends X-Forwarded-Proto).
+        # Rewrite them so a client is never sent back to a cleartext hop.
+        location = response.headers.get("location")
+        if location and location.startswith("http://"):
+            response.headers["location"] = "https://" + location[len("http://"):]
     if response.headers.get("content-type", "").startswith("text/html"):
         response.headers.setdefault("Content-Security-Policy", pages.CSP)
     if not _is_public(request.url.path) and not _PRIVATE_IMMUTABLE.search(request.url.path):

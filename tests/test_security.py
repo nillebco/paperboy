@@ -512,3 +512,23 @@ def test_csrf_key_is_not_the_encryption_key(tmp_path, monkeypatch):
         # Deterministic: the same root key must keep issuing usable tokens
         # across restarts, or every outstanding form breaks on deploy.
         assert main._derive_csrf_key(key) == main.app.state.csrf_key
+
+
+def test_redirect_location_is_https_behind_the_proxy(tmp_path, monkeypatch):
+    # Starlette's trailing-slash redirect uses the ASGI scope scheme (http behind
+    # the edge proxy). With TRUST_PROXY_HEADERS the Location must be rewritten.
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "h.db"))
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "1")
+    with TestClient(app=main.app) as c:
+        r = c.get(
+            "/admin",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "mynews.ink"},
+            follow_redirects=False,
+        )
+    assert r.status_code == 307
+    assert r.headers["location"] == "https://testserver/admin/"
+
+
+def test_openapi_schema_is_not_served(app_client):
+    assert app_client.get("/openapi.json").status_code == 404
