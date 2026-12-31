@@ -27,8 +27,12 @@ jobs:
       # Don't publish a release with a known-vulnerable dependency. Audits the
       # lockfile, which is what the image ships.
       - run: python -m pip install --require-hashes -r .github/requirements-ci.txt
+      # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940: Pillow ImageMath INT32_MIN / -1
+      # trap. Not reachable — nothing here calls ImageMath — and 13.0.0 has no
+      # fixed release yet. Drop the ignore once pillow ships the fix.
       - run: >-
           pip-audit --progress-spinner off --require-hashes
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
           -r requirements.txt
           -r requirements-dev.txt
           -r requirements-build.txt
