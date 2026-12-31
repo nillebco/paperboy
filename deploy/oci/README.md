@@ -1,7 +1,10 @@
 # Deploying Matins on OCI
 
-Target: one free-tier VM, two hostnames (`matins.nilleb.co`, `matins.nilleb.com`)
-on the same instance, TLS by Caddy, state on a Docker volume.
+Target: one free-tier VM shared with the **edge** stack (`/srv/edge`,
+`~/dev/nillebco/edge`), which owns 80/443 and terminates TLS for every hostname
+on the box (`mynews.ink`, `matins.nilleb.co`, `matins.nilleb.com`, …). Matins is
+one container on the shared `edge_web` network and publishes no port; its state
+is on a Docker volume. The edge Caddyfile, not this repo, holds the vhost.
 
 ## 1. DNS
 
@@ -63,7 +66,9 @@ curl -fsS https://matins.nilleb.co/healthz
 ```
 
 First start takes a minute: the image builds the wheel from the hash-pinned
-lockfiles, and Caddy issues the certificate on first request.
+lockfiles. The hostname and TLS certificate come from the edge stack on the
+same box — see `/srv/edge/docker-compose.yml` (`~/dev/nillebco/edge`); DNS must
+point at the box before its Caddy can complete the ACME challenge.
 
 ## 5. First account
 
@@ -204,9 +209,9 @@ Inherited from upstream and deliberately kept:
 
 Matins adds **no runtime dependencies**. RSS parsing, extraction, scheduling,
 HMAC signing and SMTP all use `lxml`/stdlib, which is the main reason the
-feature set is shaped the way it is. Caddy is the one new image and is pinned by
-index digest in `docker-compose.yml`; re-resolve it when you bump it:
+feature set is shaped the way it is.
 
-```bash
-docker buildx imagetools inspect caddy:2.10-alpine | grep Digest
-```
+Caddy is no longer part of this stack: it lives in the **edge** stack on the
+same box (`~/dev/nillebco/edge`), pinned by index digest in its
+`docker-compose.yml`; re-resolve it there when you bump it
+(`docker buildx imagetools inspect caddy:2.10-alpine | grep Digest`).
