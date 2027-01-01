@@ -203,6 +203,17 @@ details.confirm[open] { display: block; flex-basis: 100%; }
 .reader-list .row.read .row-title { font-weight: 400; }
 .reader-list .row.archived .row-main { opacity: .55; }
 .reader-list .row.archived .row-title { font-weight: 400; }
+/* By source: options, not a backlog. No unread bullets; a read post only
+   fades a little and stays where it was. */
+.reader-list.by-source .row:not(.read) .row-title { font-weight: 500; }
+.reader-list.by-source .row:not(.read) .row-title::before { content: none; }
+.reader-list.by-source .row.read .row-main { opacity: .72; }
+.source-group + .source-group { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.source-group-head { display: flex; align-items: baseline; justify-content: space-between;
+  gap: .6rem; padding: .2rem .45rem; }
+.source-group-head a { font-weight: 650; color: var(--fg); text-decoration: none; }
+.source-group-head a:hover { text-decoration: underline; }
+.source-more { display: block; padding: .2rem .45rem .3rem; font-size: .82rem; color: var(--muted); }
 /* Queued for the next issue: marked in place. The list never re-sorts on a
    queue click, so the mark (tint, left bar, badge) is what says "included". */
 .reader-list .row.queued { background: var(--soft); box-shadow: inset 3px 0 0 var(--muted); }
@@ -1999,6 +2010,7 @@ window.addEventListener('pagehide',function(){if(worker)worker.terminate();});
 
 
 _READER_VIEWS = (
+    ("sources", "By source"),
     ("all", "All"),
     ("unread", "Unread"),
     ("liked", "Liked"),
@@ -2113,6 +2125,48 @@ def _reader_row(
   </div>
   <div class="row-actions">{like}{queue}{archive}</div>
 </div>"""
+
+
+SOURCE_GROUP_POSTS = 5
+
+
+def _reader_groups(
+    secret: str,
+    csrf: str,
+    items: list[dict],
+    source: str | None,
+    selected_id: str = "",
+) -> str:
+    """Each source's latest posts, the sources ordered by their last post.
+
+    The list arrives newest first, so first appearance is also the order of the
+    groups. A busy feed gets the same few rows as a quiet blog; the open
+    article always keeps its row, even when it is older than the others."""
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        groups.setdefault(item.get("group") or item["source"], []).append(item)
+    sections = []
+    for name, rows in groups.items():
+        picked = rows[:SOURCE_GROUP_POSTS] + [
+            row for row in rows[SOURCE_GROUP_POSTS:] if row.get("selected")
+        ]
+        everything = _reader_href(secret, "all", source=name)
+        last = next((row["published"] for row in rows if row.get("published")), "")
+        when = f'<span class="meta">last post {escape(last)}</span>' if last else ""
+        more = (
+            f'<a class="source-more" href="{everything}">All posts from {escape(name)} →</a>'
+            if len(rows) > len(picked)
+            else ""
+        )
+        body = "".join(
+            _reader_row(secret, csrf, row, "sources", source, None, selected_id)
+            for row in picked
+        )
+        sections.append(
+            f'<section class="source-group"><div class="source-group-head">'
+            f'<a href="{everything}">{escape(name)}</a>{when}</div>{body}{more}</section>'
+        )
+    return "".join(sections)
 
 
 def _reader_pane(
@@ -2265,7 +2319,7 @@ def reader_page(
     tabs = "".join(
         f'<a href="{_reader_href(secret, key, source=source, issue=issue)}"'
         + (' aria-current="page"' if key == view else "")
-        + f">{label} ({counts.get(key, 0)})</a>"
+        + f">{label}{f' ({counts.get(key, 0)})' if key == 'queued' else ''}</a>"
         for key, label in _READER_VIEWS
     )
     # Each source is a switch: tap to leave it out, tap again to bring it back.
@@ -2320,12 +2374,15 @@ def reader_page(
             else f'Nothing here. <a href="{base}/feeds">Add a feed</a> or save a link.'
         )
     )
-    rows = "".join(
-        _reader_row(
-            secret, csrf, item, view, source, issue, selected["id"] if selected else ""
+    selected_id = selected["id"] if selected else ""
+    if view == "sources":
+        rows = _reader_groups(secret, csrf, items, source, selected_id)
+    else:
+        rows = "".join(
+            _reader_row(secret, csrf, item, view, source, issue, selected_id)
+            for item in items
         )
-        for item in items
-    ) or f'<p class="meta">{empty}</p>'
+    rows = rows or f'<p class="meta">{empty}</p>'
     if items and view != "archived":
         rows = _listen_bar(list_voice, source=f"{base}/read/listen", engine=listen_engine) + rows
     if selected and body is not None:
@@ -2365,15 +2422,14 @@ def reader_page(
     body_html = f"""
 <div class="page-head">
   <h1>{escape(page_title)}</h1>
-  <p class="meta count" style="margin:.5rem 0 0">{counts.get("unread", 0)} unread ·
-  {counts.get("queued", 0)} in the next issue · {counts.get("archived", 0)} archived</p>
+  <p class="meta count" style="margin:.5rem 0 0">{counts.get("queued", 0)} in the next issue · {counts.get("archived", 0)} archived</p>
 </div>
 <p class="lede" style="margin-bottom:0">{lede}</p>
 <div class="tabs">{tabs}</div>
 {filter_form}
 {_order_switch(secret, csrf, view, order) if order and not issue else ""}
 <div class="reader-split">
-  <div class="card reader-list">{rows}</div>
+  <div class="card reader-list{" by-source" if view == "sources" else ""}">{rows}</div>
   {pane_col}
 </div>
 <script>{READER_SCROLL_JS}</script>

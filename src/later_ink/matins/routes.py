@@ -685,7 +685,7 @@ async def reader_index(
     secret: str,
     request: Request,
     article: str | None = None,
-    view: str = "all",
+    view: str = "sources",
     source: str | None = None,
     issue: str | None = None,
     notice: str | None = None,
@@ -779,14 +779,20 @@ async def reader_index(
         visible = [item for item in visible if _source_key(item) not in hidden]
         archived_rows = [row for row in archived_rows if _archived_key(row) not in hidden]
 
+    for item in visible:
+        item["group"] = _source_key(item)
     counts = {
+        "sources": len(visible),
         "all": len(visible),
         "unread": sum(1 for item in visible if not item["read"]),
         "liked": sum(1 for item in visible if item["rating"] > 0),
         "queued": sum(1 for item in visible if item["saved"]),
         "archived": store.count_archived(secret) if not source else len(archived_rows),
     }
-    view = view if view in counts else "all"
+    view = view if view in counts else "sources"
+    # An edition keeps its printed order; grouping it by source would scramble it.
+    if issue and view == "sources":
+        view = "all"
     if view == "archived":
         shown = [_archived_item(row) for row in archived_rows]
     else:
@@ -796,7 +802,7 @@ async def reader_index(
     # there is a taste to rank by; until then the switch is not offered.
     profile = taste.taste_for(store, secret) if view != "archived" else None
     order = (delivery.reader_order if delivery else None) or "new"
-    if profile is not None and order == "foryou":
+    if profile is not None and order == "foryou" and view != "sources":
         scores = {item["id"]: profile.score(item["title"]) for item in shown}
         shown = sorted(shown, key=lambda item: -(scores.get(item["id"]) or -1.0))
 
@@ -842,13 +848,15 @@ async def reader_index(
         pages.reader_page(
             secret=secret,
             csrf=_csrf_token(secret),
-            items=shown[:MAX_READER_ITEMS],
+            # By source caps each source, not the whole list: a quiet blog must
+            # not fall off the end because a busy one filled MAX_READER_ITEMS.
+            items=shown if view == "sources" else shown[:MAX_READER_ITEMS],
             counts=counts,
             view=view,
             sources=sources,
             source=source,
             hidden=sorted(hidden),
-            order=order if profile is not None else None,
+            order=order if profile is not None and view != "sources" else None,
             issue=issue,
             issue_title=issue_obj.title if issue_obj else None,
             selected=selected,
