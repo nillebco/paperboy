@@ -1055,13 +1055,46 @@ def test_a_catalogue_saved_with_an_email_can_be_found_by_code(client):
 
 
 def _reader_article_id(client, secret: str, title: str) -> str:
-    page = client.get(f"/{secret}/read")
+    page = client.get(f"/{secret}/read?view=all")
     match = re.search(
         rf'href="/{re.escape(secret)}/read\?view=all&article=([^"]+)"[^>]*>{re.escape(title)}',
         page.text,
     )
     assert match, page.text
     return unquote(match.group(1))
+
+
+def test_reader_opens_by_source_with_a_few_posts_each_and_no_unread_count(client):
+    """The default list is grouped: each source's latest posts, sources by
+    their last post, a busy one capped so it cannot bury a quiet one."""
+    secret = _signup_without_readwise(client)
+    _add_feed(client, secret)
+    for n in range(7):
+        client.post(f"/{secret}/save", json={"url": f"https://example.com/later-{n}"})
+
+    page = client.get(f"/{secret}/read").text
+    assert '<div class="card reader-list by-source">' in page
+    assert re.search(r'view=sources"[^>]*aria-current="page">By source<', page)
+    heads = re.findall(r'<div class="source-group-head"><a href="[^"]+">([^<]+)</a>', page)
+    # Just-saved links are the newest, so their group leads.
+    assert heads == ["Saved for later", "Example Feed"]
+    saved = page.split('class="source-group"')[1]
+    assert saved.count('data-id=') == 5
+    assert "All posts from Saved for later →" in saved
+    assert "All posts from Example Feed" not in page
+    assert "First story" in page
+    # Counts read as a backlog to clear: only the next issue keeps a number.
+    assert not re.search(r"\d+ unread", page)
+    assert ">All (" not in page and ">Next issue (" in page
+
+    # Opening an older saved link keeps it in its group, beyond the cap.
+    everything = client.get(f"/{secret}/read?view=all").text
+    ids = re.findall(rf'href="/{re.escape(secret)}/read\?view=all&article=([^"]+)"', everything)
+    # Newest first: seven saved links, then the feed's two stories.
+    oldest = [i for i in ids if not unquote(i).startswith("feeds:")][-1]
+    opened = client.get(f"/{secret}/read?view=sources&article={oldest}").text
+    group = opened.split('class="source-group"')[1]
+    assert group.count('data-id=') == 6 and 'row selected' in group
 
 
 def test_queueing_does_not_move_a_row_in_the_list(client):
@@ -1419,6 +1452,8 @@ def test_an_issue_can_be_browsed_in_the_reader(client):
     assert f"/read?issue={issue.id}" in detail.text
 
     reader = client.get(f"/{secret}/read", params={"issue": issue.id})
+    # An edition keeps its printed order, even from the grouped default.
+    assert "reader-list by-source" not in reader.text
     assert "Issue ·" in reader.text
     # The saved link was consumed by the issue and is gone from the live queue,
     # but the edition still remembers it.
