@@ -2518,9 +2518,47 @@ def test_signed_in_home_goes_to_the_app(client):
 def test_settings_offer_the_shortcut_and_it_is_served(client):
     secret = _signup_without_readwise(client)
     page = client.get(f"/{secret}/settings", headers=HTML).text
+    assert 'data-copy="#send-address" href="/assets/send-page-to-matins.shortcut"' in page
     assert 'data-copy="#send-address" href="/assets/send-to-matins.shortcut"' in page
-    file = client.get("/assets/send-to-matins.shortcut")
-    assert file.status_code == 200 and file.content[:4] == b"AEA1"
+    for path in ("/assets/send-page-to-matins.shortcut", "/assets/send-to-matins.shortcut"):
+        file = client.get(path)
+        assert file.status_code == 200 and file.content[:4] == b"AEA1"
+
+
+_SAFARI_PAGE = (
+    "<html><head><title>Le Monde — Une analyse</title></head><body>"
+    "<header><a href='/'>Le Monde</a> Rubriques Abonnez-vous</header>"
+    "<article><h1>Une analyse</h1>"
+    + "".join(f"<p>Paragraphe {n} de l'article complet, lu par l'abonné dans Safari, "
+              "avec assez de texte pour être un vrai article et pas une page vide.</p>"
+              for n in range(12))
+    + "</article><footer>Mentions légales</footer></body></html>"
+)
+
+
+def test_the_safari_shortcut_saves_the_article_it_saw(client):
+    """The page the reader's browser sent is kept as the article: the server's
+    own fetch of a subscriber page only ever gets the challenge."""
+    secret = _signup_without_readwise(client)
+    url = "https://www.lemonde.fr/idees/article/2027/01/01/une-analyse_1_2.html"
+    resp = client.post(
+        f"/{secret}/save", json={"url": url, "title": "Une analyse", "content": _SAFARI_PAGE}
+    )
+    assert resp.status_code == 201
+    saved = client.app.state.matins.list_saved(secret)[0]
+    assert saved.url == url and "Paragraphe 11" in saved.content
+    assert "Mentions légales" not in saved.content and "Abonnez-vous" not in saved.content
+
+
+def test_the_safari_shortcut_never_saves_a_challenge_as_the_article(client):
+    secret = _signup_without_readwise(client)
+    wall = "<html><body><h1>Access denied</h1><p>Verify you are human</p></body></html>"
+    client.post(f"/{secret}/save", json={"url": "https://x.example/a", "content": wall})
+    assert client.app.state.matins.list_saved(secret)[0].content is None
+    too_big = client.post(
+        f"/{secret}/save", json={"url": "https://x.example/b", "content": "x" * (2 * 1024 * 1024 + 1)}
+    )
+    assert too_big.status_code == 413
 
 
 def test_max_saved_is_a_setting(client):

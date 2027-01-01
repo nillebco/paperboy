@@ -614,6 +614,17 @@ async def send_to_matins_shortcut():
     return FileResponse(
         os.path.join(_ASSETS_DIR, "send-to-matins.shortcut"),
         media_type="application/octet-stream",
+        filename="Send link to Matins.shortcut",
+    )
+
+
+@app.api_route("/assets/send-page-to-matins.shortcut", methods=["GET", "HEAD"])
+async def send_page_to_matins_shortcut():
+    # The Safari variant: it sends the page the reader is looking at, so a site
+    # that refuses the server (Le Monde) still prints in full.
+    return FileResponse(
+        os.path.join(_ASSETS_DIR, "send-page-to-matins.shortcut"),
+        media_type="application/octet-stream",
         filename="Send to Matins.shortcut",
     )
 
