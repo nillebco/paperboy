@@ -644,6 +644,7 @@ async def save(secret: str, request: Request):
     _resolve(secret, request)
     url = ""
     title = None
+    page = None
     back = "home"
     if request.headers.get("content-type", "").startswith("application/json"):
         try:
@@ -655,6 +656,13 @@ async def save(secret: str, request: Request):
         url = str(body.get("url") or "")
         title = body.get("title")
         title = str(title)[:300] if title else None
+        # The Safari Shortcut sends the page the reader is looking at: signed
+        # in, past any bot challenge, which the server's own fetch never is.
+        page = body.get("content")
+        if page is not None and not isinstance(page, str):
+            raise HTTPException(400, "content must be a string of HTML")
+        if page and len(page.encode()) > MAX_PAGE_BYTES:
+            raise HTTPException(413, f"content is limited to {MAX_PAGE_BYTES} bytes")
     else:
         form = await request.form()
         url = str(form.get("url") or "")
@@ -665,7 +673,7 @@ async def save(secret: str, request: Request):
     url = _valid_url(url)
     if not url:
         raise HTTPException(400, "Expected an http(s) url")
-    queued = _store(request).save_url(secret, url, title)
+    queued = _store(request).save_url(secret, url, title, _page_article(page, url))
     if request.headers.get("content-type", "").startswith("application/json"):
         return JSONResponse(
             {"queued": queued, "url": url}, status_code=201 if queued else 200
@@ -675,6 +683,25 @@ async def save(secret: str, request: Request):
         to=BACK_TARGETS.get(back, ""),
         notice="Saved for the next issue." if queued else "Already saved.",
     )
+
+
+# A whole page, scripts stripped by the Shortcut; only the article is kept.
+MAX_PAGE_BYTES = 2 * 1024 * 1024
+# What the API accepts as supplied content (api.MAX_CONTENT_BYTES; api imports us).
+MAX_ARTICLE_BYTES = 512 * 1024
+
+
+def _page_article(page: str | None, url: str) -> str | None:
+    """The article in a page the reader's browser sent, or None to fetch it here.
+
+    A challenge or an empty shell is worth less than the server's own attempt,
+    which at least falls back to the feed's lede."""
+    if not page or extract.looks_blocked(page):
+        return None
+    article = extract.html_to_content(page, url)
+    if not article or extract.is_stub(article):
+        return None
+    return article if len(article.encode()) <= MAX_ARTICLE_BYTES else None
 
 
 # ------------------------------------------------------------------- reader

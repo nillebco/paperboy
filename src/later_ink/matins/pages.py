@@ -1477,11 +1477,13 @@ def settings_page(
 
 <h2 id="send-to">Send to Matins</h2>
 <div class="card">
-  <p class="small">Adds a share-sheet action on iPhone and iPad: share any link to your next
-  issue. The button copies your address; paste it when Shortcuts asks.</p>
+  <p class="small">Adds a share-sheet action on iPhone and iPad. From Safari it sends the
+  article as you see it, signed in, so subscriber pages print in full. The button
+  copies your address; paste it when Shortcuts asks.</p>
   <span class="url url-block" id="send-address">{catalog_url}</span>
   <div class="actions">
-    <a class="btn primary" data-copy="#send-address" href="/assets/send-to-matins.shortcut">Add the Shortcut</a>
+    <a class="btn primary" data-copy="#send-address" href="/assets/send-page-to-matins.shortcut">Add the Shortcut</a>
+    <a class="btn" data-copy="#send-address" href="/assets/send-to-matins.shortcut">Link-only version, for other apps</a>
   </div>
 </div>
 
